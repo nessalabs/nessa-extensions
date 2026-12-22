@@ -72,7 +72,24 @@ app/              the MCP App, in the browser
   csp.ts          zod jitless, set before any schema is built: a CSP reports `new Function`
   main.tsx        the document's entry: `mountApp`, declaring inline and fullscreen
   index.html      the document the build inlines into one file
-vite.config.ts    the build: dist/main.js the bin, and dist/app/index.html the app
+  run-reads.ts    where the full view's runs come from: read again, or already held
+plugin/           Experiments as a Nessa plugin, on Nessa's `nessa/call` bridge
+  manifest.json   what the package asks Nessa for, and the page it has
+  records.ts      the page's copy of its records, page by page
+  notebook.ts     the records as experiments: shapes, defaults, what is left out
+  brief.ts        what an experiment's agent is told, with the records to write
+  settings.ts     the plugin's settings record
+  standing.ts     where an experiment stands, in words
+  host.ts         the bridge, and refusals in words
+  theme.ts        Nessa's theme and tokens, followed
+  store.ts        reads what changed, and creates, starts and deletes
+  held-reads.ts   the full view's runs, from the copy
+  form.tsx        a form without a form, which the frame's sandbox drops
+  list-page.tsx, new-page.tsx, settings-page.tsx, experiment-page.tsx
+                  the pages: props in
+  plugin-app.tsx  which page is open
+  main.tsx, index.html  the document the build inlines into one file
+vite.config.ts    the build: dist/main.js the bin, dist/app the app, dist/plugin the plugin
 ```
 
 `server/` and `app/` both import `model/`; it imports neither. The component
@@ -184,6 +201,47 @@ built into `dist/main.js`). Its tools, all read-only:
   ([#5](https://github.com/nessalabs/nessa-extensions/issues/5) records the
   decision).
 
+## The Nessa plugin
+
+The MCP App shows one experiment inside a chat, in any host. The plugin is
+Experiments with a place of its own in Nessa: every experiment in a list, a
+form that starts one, the same full view, and settings. Both draw
+`surface.tsx`, and only where the runs come from differs (`run-reads.ts`).
+
+It is a page and nothing else. Nessa keeps its data and runs its agents:
+
+```
+page ──record.write about──▶ Nessa's records ◀──write_record── the experiment's agent
+  │                               │
+  │◀──────record.list, after──────┘
+  └──conversation.create, send──▶ a chat in the plugin's own project
+```
+
+One experiment is one chat with a main agent, which may use subagents. The
+first message (`brief.ts`) gives it the goal, how to work and the records to
+write. Each run, note and agent is a record of its own, so agents add to an
+experiment without rewriting one another's work.
+
+- **The agent writes small shapes.** `notebook.ts` fills in ids, the verdicts,
+  a single split, and an area's hue and glyph, and `validateExperiment` still
+  decides what an experiment is.
+- **One bad record hides itself.** It is left out, with what was built on it,
+  and named on the page with a way to ask the agent for it again. A run that
+  names an agent or area not written yet is shown without it.
+- **What is best is the agent's verdict.** The best runs are the kept ones in
+  the order they settled; the plugin works nothing out from scores.
+- **Nothing is made twice.** An experiment's record is written first, with the
+  ids its chat and message use, so starting again after a failure is safe.
+- **Deleting** removes the records. The chat stays in the plugin's project,
+  and an agent still working there has to be stopped there.
+- **Needs** a Nessa with plugin records
+  ([nessa-agent#2472](https://github.com/nessalabs/nessa-agent/issues/2472)).
+  Files are not opened from the plugin: it says to open the chat.
+
+`pnpm build` writes the whole package to `dist/plugin`: `index.html`, and a
+`manifest.json` naming its size and digest. Nessa ships a copy of that folder;
+to ship a new version, raise `packageVersion`, build, and copy it.
+
 ## In a host
 
 `verification/capture.mjs` records the inline card and the fullscreen view
@@ -280,6 +338,18 @@ this app didn't declare". Zod's fast path probes `new Function`, and a
 strict CSP reports that even when the throw is caught; the app sets
 `jitless` before any schema is built, so the probe does not run. An earlier
 shot of that banner was the fixture slot, which is not this server.
+
+The plugin's verifier runs after `pnpm build`:
+
+```sh
+node extensions/experiments/verification/plugin.mjs
+node extensions/experiments/verification/plugin.mjs --browser chromium
+```
+
+It opens the built plugin page in a frame sandboxed as Nessa's is and drives it
+through `nessa/call`: settings, making an experiment, records arriving, one
+repaired, and deleting it. Its host answers from memory, so it does not establish
+what Nessa allows; nessa-agent's `app-frame-records` story does that part.
 
 The large-input verifier runs after `pnpm build`:
 
