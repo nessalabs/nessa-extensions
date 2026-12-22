@@ -89,6 +89,7 @@ const said: Readonly<Record<string, string>> = {
   forbidden: "Nessa doesn't allow this. Check what Experiments may do in Settings.",
   app_unavailable: "Experiments isn't set up yet.",
   app_session_closed: "Nessa closed the connection. Try again.",
+  unavailable: "Nessa isn't ready. Try again.",
   too_many_requests: "Nessa is busy. Try again.",
   app_records_full: "There is no room for more. Delete an experiment you no longer need.",
   app_record_conflict: "This was changed in another window. Go back and open it again.",

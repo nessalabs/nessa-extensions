@@ -302,7 +302,9 @@ export function experimentStore(host: Host, timing: Timing): Store {
         await inWords(host.openChat(entry.about.chat))
       } catch (cause) {
         throw cause instanceof Failed && cause.code === "not_found"
-          ? new Failed("Nessa doesn't list this chat. It may have been deleted.")
+          ? new Failed(
+              "Nessa doesn't list this chat. If it was just started, try again; otherwise it was deleted.",
+            )
           : cause
       }
     },
