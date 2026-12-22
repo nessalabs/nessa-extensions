@@ -94,7 +94,9 @@ function host({ html, examples }) {
       say({ id: data.id, error: { code: -32000, message: cause.message } })
     }
   })
-  frame.srcdoc = html
+  frame.srcdoc =
+    '<style id="nessa-host-tokens">:root{color-scheme:dark;--background:rgb(1, 2, 3)}</style>' +
+    html
   document.body.append(frame)
 }
 
@@ -133,6 +135,12 @@ try {
     const press = (label) => app.getByRole("button", { name: label, exact: true }).click()
 
     await app.getByText("No experiments yet").waitFor()
+    const look = await app.locator(".plugin").evaluate((plugin) => ({
+      mode: document.body.dataset.nessaMode,
+      background: getComputedStyle(plugin).backgroundColor,
+    }))
+    if (look.mode !== "dark" || look.background !== "rgb(1, 2, 3)")
+      throw new Error(`Nessa's look is not the page's: ${JSON.stringify(look)}`)
     await press("Settings")
     await app.getByLabel(/Instructions for every/).fill("Never push to main.")
     await press("Save")
