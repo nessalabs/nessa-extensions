@@ -23,7 +23,7 @@ import { useConnection, useDisplayMode, useToolCall } from "@nessalabs/app-shell
 import { ExperimentCard } from "./experiment-card.tsx"
 import { loadExperiment } from "./host-data.ts"
 import { ExperimentSurface } from "./surface.tsx"
-import { useHostOpen, useRecoveredExperiment } from "./use-host.ts"
+import { hostReads, useHostOpen, useRecoveredExperiment } from "./use-host.ts"
 import type { Schedule } from "./use-open-file.ts"
 import type { Experiment } from "../model/index.ts"
 import "./tokens.css"
@@ -165,8 +165,10 @@ export function ExperimentApp({
           active={fullscreen}
           open={open}
           schedule={schedule}
-          onInline={() => void ask("inline")}
-          inlinePending={pending === "inline"}
+          reads={hostReads}
+          onBack={() => void ask("inline")}
+          backLabel="Show the experiment inline"
+          backPending={pending === "inline"}
           notice={fullscreen ? notice : undefined}
         />
       </div>

@@ -1,0 +1,155 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { connect } from "./host.ts"
+import { examples } from "./brief.ts"
+import { followTheme } from "./theme.ts"
+import { root, type About } from "./notebook.ts"
+import { PluginApp } from "./plugin-app.tsx"
+import type { Shown, Store } from "./store.ts"
+
+afterEach(cleanup)
+
+const about: About = {
+  title: "Raise the pass rate",
+  goal: "More cases pass.",
+  createdAt: Date.parse("2026-01-05T09:00:00Z"),
+  chat: "chat-1",
+  requests: { create: "r1", send: "r2", execution: "r3" },
+  started: true,
+}
+
+function storeOf(values: Readonly<Record<string, unknown>>, trouble?: string) {
+  const shown: Shown = {
+    records: new Map(
+      Object.entries(values).map(([key, value], index) => [
+        key,
+        { key, value, revision: index + 1 },
+      ]),
+    ),
+    trouble,
+  }
+  return {
+    shown: () => shown,
+    subscribe: () => () => undefined,
+    watch: () => () => undefined,
+    create: vi.fn<Store["create"]>(async () => ({ id: "x1", trouble: undefined })),
+    start: vi.fn<Store["start"]>(async () => undefined),
+    tell: vi.fn<Store["tell"]>(async () => undefined),
+    remove: vi.fn<Store["remove"]>(async () => undefined),
+    save: vi.fn<Store["save"]>(async () => undefined),
+  } satisfies Store
+}
+const schedule = { after: () => () => undefined }
+const show = (store: Store) => render(<PluginApp store={store} schedule={schedule} />)
+
+describe("the Experiments plugin", () => {
+  it("opens an experiment's full view, and Back lists them all again", () => {
+    show(
+      storeOf({
+        [`${root}x1/about`]: about,
+        [`${root}x1/plan`]: examples.plan,
+        [`${root}x1/runs/1`]: examples.run,
+      }),
+    )
+    fireEvent.click(screen.getByRole("button", { name: /Raise the pass rate/ }))
+    expect(screen.getByRole("tab", { name: "Overview" })).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Runs" }))
+    fireEvent.click(screen.getByRole("button", { name: /^Run 1/ }))
+    expect(screen.getByRole("navigation", { name: "Opened run" })).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Back to all experiments" }))
+    expect(screen.getByRole("heading", { name: "Experiments" })).toBeTruthy()
+  })
+
+  it("creates on Enter in a one-line field, once it has a name and a goal", async () => {
+    const store = storeOf({ [`${root}x1/about`]: about })
+    show(store)
+    fireEvent.click(screen.getByRole("button", { name: "New experiment" }))
+    const name = screen.getByLabelText("Name")
+    fireEvent.change(name, { target: { value: " Faster search " } })
+    fireEvent.keyDown(name, { key: "Enter" })
+    expect(store.create).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText(/What to improve/), {
+      target: { value: "p95 falls" },
+    })
+    fireEvent.keyDown(name, { key: "Enter" })
+    await screen.findByText(/The agent is planning/)
+    expect(store.create.mock.calls[0]?.[0]).toEqual({
+      title: "Faster search",
+      goal: "p95 falls",
+      runs: 20,
+    })
+  })
+
+  it("asks before deleting", async () => {
+    const store = storeOf({ [`${root}x1/about`]: about })
+    show(store)
+    fireEvent.click(screen.getByRole("button", { name: /Raise the pass rate/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Delete experiment" }))
+    expect(store.remove).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }))
+    await screen.findByRole("heading", { name: "Experiments" })
+    expect(store.remove).toHaveBeenCalledTimes(1)
+  })
+
+  it("says when what is shown may be old", () => {
+    show(storeOf({}, "Nessa is busy. Try again."))
+    expect(screen.getByRole("status").textContent).toContain("may be out of date")
+  })
+})
+
+describe("the bridge to Nessa", () => {
+  const message = (data: unknown, source: unknown) =>
+    window.dispatchEvent(
+      Object.assign(new Event("message"), { data, source }) as unknown as Event,
+    )
+
+  it("answers its own calls, and hears only the window that holds it", async () => {
+    const posted: unknown[] = []
+    const parent = {
+      postMessage: (data: unknown) => posted.push(data),
+    } as unknown as Window
+    const host = connect(window, parent)
+    expect(posted).toEqual([{ jsonrpc: "2.0", method: "nessa/ready" }])
+    const context = {
+      jsonrpc: "2.0",
+      method: "nessa/app-context",
+      params: { projectId: "ch_a" },
+    }
+    message(context, window)
+    expect(host.project()).toBeUndefined()
+    message(context, parent)
+    expect(host.project()).toBe("ch_a")
+    const read = host.call("record.list", {})
+    const refused = host.call("record.write", {})
+    message({ jsonrpc: "2.0", id: 1, result: { ok: true } }, parent)
+    message({ jsonrpc: "2.0", id: 2, error: { message: "forbidden" } }, parent)
+    await expect(read).resolves.toEqual({ ok: true })
+    await expect(refused).rejects.toMatchObject({ code: "forbidden" })
+  })
+})
+
+describe("Nessa's theme", () => {
+  it("is followed from the window that holds the page, and from nowhere else", () => {
+    const parent = {} as Window
+    followTheme(window, parent)
+    const say = (theme: string, source: unknown) =>
+      window.dispatchEvent(
+        Object.assign(new Event("message"), {
+          data: {
+            jsonrpc: "2.0",
+            method: "nessa/host-context",
+            params: { theme, tokens: { "--background": "black", "--other": "red" } },
+          },
+          source,
+        }),
+      )
+    say("dark", window)
+    expect(document.body.dataset.nessaMode).not.toBe("dark")
+    say("dark", parent)
+    expect(document.body.dataset.nessaMode).toBe("dark")
+    expect(document.body.style.getPropertyValue("--background")).toBe("black")
+    expect(document.body.style.getPropertyValue("--other")).toBe("")
+  })
+})

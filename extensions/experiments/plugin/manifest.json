@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "appId": "experiments",
+  "packageVersion": "0.1.0",
+  "entrypoint": "index.html",
+  "icon": null,
+  "requestedCapabilities": ["records", "create", "send", "tabs"],
+  "views": [{ "id": "home", "title": "Experiments", "places": ["sidebar", "pane"] }]
+}

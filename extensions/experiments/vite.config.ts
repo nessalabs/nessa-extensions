@@ -3,7 +3,9 @@
  * `dist/main.js`, and the app, `app/index.html`, inlined into `dist/app/index.html`
  * by `@nessalabs/app-shell/build`. The server is built first and empties
  * `dist`; the app is built second and leaves the server bundle in place.
- * Vite names the page `dist/app/index.html`, after its source path.
+ * Vite names the page `dist/app/index.html`, after its source path. The Nessa
+ * plugin, `plugin/index.html`, is built the same way into `dist/plugin`, with
+ * the `manifest.json` that names its bytes: that folder is the whole package.
  *
  * The app plugin applies only to the client build: it requires exactly one
  * HTML file, which the server build does not have. It is a post plugin so it
@@ -14,7 +16,9 @@
  * whose `buildStart` then sees the public directory and refuses a file in
  * it. `config` is what inlines the script, the styles, and every asset.
  */
-import { readFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { defineConfig, type Plugin } from "vite"
@@ -46,10 +50,11 @@ function handler<Args extends readonly unknown[], Result>(
   return typeof hook === "function" ? hook : hook.handler
 }
 
-function experimentsApp(): Plugin {
+/** The one page, in `environment`, inlined into its HTML. */
+function onePage(environmentName: string): Plugin {
   const inner = mcpApp()
   return {
-    name: "experiments-app",
+    name: `experiments-${environmentName}`,
     enforce: "post",
     config(config, env) {
       return handler(inner.config)?.call(this, config, env)
@@ -58,7 +63,7 @@ function experimentsApp(): Plugin {
       return handler(inner.configResolved)?.call(this, config)
     },
     applyToEnvironment(environment) {
-      if (environment.name !== "client") return false
+      if (environment.name !== environmentName) return false
       return {
         name: inner.name,
         apply: "build",
@@ -74,12 +79,42 @@ function experimentsApp(): Plugin {
   }
 }
 
+/**
+ * Writes the plugin's manifest beside its page, with the page's size and
+ * digest: Nessa refuses a package whose bytes are not the ones it names.
+ */
+function pluginManifest(): Plugin {
+  return {
+    name: "experiments-plugin-manifest",
+    applyToEnvironment: (environment) => environment.name === "plugin",
+    writeBundle(options) {
+      if (options.dir === undefined) throw new Error("the plugin's build names no folder")
+      const folder = join(options.dir, "plugin")
+      const page = readFileSync(join(folder, "index.html"))
+      const manifest = JSON.parse(
+        readFileSync(new URL("./plugin/manifest.json", import.meta.url), "utf8"),
+      ) as Record<string, unknown>
+      const named = {
+        ...manifest,
+        assets: [
+          {
+            path: "index.html",
+            sizeBytes: page.byteLength,
+            sha256: createHash("sha256").update(page).digest("hex"),
+          },
+        ],
+      }
+      writeFileSync(join(folder, "manifest.json"), `${JSON.stringify(named, null, 2)}\n`)
+    },
+  }
+}
+
 export default defineConfig({
   base: "./",
   resolve: {
     alias: [{ find: /^@\//, replacement: `${kitSrc}/` }],
   },
-  plugins: [experimentsApp()],
+  plugins: [onePage("client"), onePage("plugin"), pluginManifest()],
   environments: {
     client: {
       consumer: "client",
@@ -88,6 +123,16 @@ export default defineConfig({
         emptyOutDir: false,
         rolldownOptions: {
           input: { index: "app/index.html" },
+        },
+      },
+    },
+    plugin: {
+      consumer: "client",
+      build: {
+        outDir: "dist",
+        emptyOutDir: false,
+        rolldownOptions: {
+          input: { index: "plugin/index.html" },
         },
       },
     },
@@ -109,11 +154,15 @@ export default defineConfig({
     buildApp: async (builder) => {
       const server = builder.environments.server
       const client = builder.environments.client
-      if (server === undefined || client === undefined) {
-        throw new Error("the experiments build needs its server and client environments")
+      const plugin = builder.environments.plugin
+      if (server === undefined || client === undefined || plugin === undefined) {
+        throw new Error(
+          "the experiments build needs its server, client and plugin environments",
+        )
       }
       await builder.build(server)
       await builder.build(client)
+      await builder.build(plugin)
     },
   },
 })

@@ -2,7 +2,9 @@
  * The experiment fullscreen: the header, the view selector, the views, and
  * a run opened over them. The view underneath stays mounted, so closing the
  * run finds its scroll and its filter. Navigation and Escape are
- * `useExperimentNavigation`. Runs and the open run are read with `tools/call`.
+ * `useExperimentNavigation`. Runs and the open run come from `reads`: the MCP
+ * App reads them again with `tools/call` (`hostReads`), and the Nessa plugin
+ * already holds them (`plugin/held-reads.ts`).
  */
 import { useMemo, useState, type KeyboardEvent } from "react"
 
@@ -25,12 +27,12 @@ import { RunDetail } from "./run-detail.tsx"
 import { RunsView } from "./runs-view.tsx"
 import { useChangeView } from "./use-change.ts"
 import { useClimbChart } from "./use-climb.ts"
-import { useFetchedRun, useListedRuns } from "./use-host.ts"
 import { useExplorationMap } from "./use-map.ts"
 import { useElementWidth } from "./use-measure.ts"
 import { useExperimentNavigation } from "./use-navigation.ts"
 import type { ViewId } from "./navigation.ts"
 import type { OpenFile, Schedule } from "./use-open-file.ts"
+import type { RunReads } from "./run-reads.ts"
 import type { Experiment, Run } from "../model/index.ts"
 import "./pages.css"
 
@@ -49,8 +51,10 @@ export function ExperimentSurface({
   active,
   open,
   schedule,
-  onInline,
-  inlinePending,
+  reads,
+  onBack,
+  backLabel,
+  backPending = false,
   notice,
 }: {
   readonly experiment: Experiment
@@ -61,8 +65,12 @@ export function ExperimentSurface({
   readonly active: boolean
   readonly open: OpenFile
   readonly schedule: Schedule
-  readonly onInline: () => void
-  readonly inlinePending: boolean
+  /** Where the runs come from. The same one for the life of this view: its members are hooks. */
+  readonly reads: RunReads
+  readonly onBack: () => void
+  /** What Back does, for a screen reader. */
+  readonly backLabel: string
+  readonly backPending?: boolean
   readonly notice?: string
 }) {
   const nav = useExperimentNavigation(active)
@@ -81,9 +89,15 @@ export function ExperimentSurface({
     experiment.areas.length === 0 ? ["overview", "runs"] : ["overview", "areas", "runs"]
   const view = available.includes(nav.navigation.view) ? nav.navigation.view : "overview"
   const openId = nav.navigation.trail.at(-1)
-  const listed = useListedRuns(experiment, active && view === "runs")
+  const listed = reads.useListedRuns(experiment, active && view === "runs")
   const alongside = listed.status === "ready" ? listed.runs : noListedRuns
-  const fetched = useFetchedRun(experiment, openId, active, snapshotToken, alongside)
+  const fetched = reads.useFetchedRun(
+    experiment,
+    openId,
+    active,
+    snapshotToken,
+    alongside,
+  )
   const detailRun = fetched.status === "ready" ? fetched.run : undefined
   // One set for the row, the outcome, the cases, the lineage, and the
   // labels. A later copy of a run replaces the earlier one.
@@ -162,9 +176,9 @@ export function ExperimentSurface({
         <button
           type="button"
           className="surface-back"
-          onClick={onInline}
-          disabled={inlinePending}
-          aria-label="Show the experiment inline"
+          onClick={onBack}
+          disabled={backPending}
+          aria-label={backLabel}
         >
           Back
         </button>

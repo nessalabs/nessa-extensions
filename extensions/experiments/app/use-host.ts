@@ -25,6 +25,7 @@ import {
   type OpenAnswer,
 } from "./host-data.ts"
 import type { Opening } from "./open-file.ts"
+import type { RunList, RunRead, RunReads } from "./run-reads.ts"
 import type { OpenRequest, OpenFile } from "./use-open-file.ts"
 import type { Experiment, Run } from "../model/index.ts"
 
@@ -33,18 +34,6 @@ import { callPaged } from "./paged-call.ts"
 type RecoveredExperiment = Exclude<LoadedExperiment, { status: "absent" }>
 
 const noRuns: readonly Run[] = []
-
-export type RunList =
-  | { readonly status: "idle" }
-  | { readonly status: "loading" }
-  | { readonly status: "ready"; readonly runs: readonly Run[]; readonly skipped: number }
-  | { readonly status: "failed"; readonly message: string }
-
-export type RunRead =
-  | { readonly status: "idle" }
-  | { readonly status: "loading" }
-  | { readonly status: "ready"; readonly run: Run }
-  | { readonly status: "failed"; readonly message: string }
 
 const idleList: RunList = { status: "idle" }
 const idleRead: RunRead = { status: "idle" }
@@ -253,6 +242,9 @@ export function useFetchedRun(
   }, [active, alongside, bridge, experiment, snapshotToken, runId])
   return runId === undefined ? idleRead : visible
 }
+
+/** The runs read again from the extension's server. */
+export const hostReads: RunReads = { useListedRuns, useFetchedRun }
 
 /** `open_file`, then `ui/open-link` when the host offers it. */
 export function useHostOpen(): OpenFile {
