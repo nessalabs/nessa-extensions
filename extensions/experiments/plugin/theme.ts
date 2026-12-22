@@ -1,8 +1,8 @@
 /**
  * Nessa's look, followed. Nessa writes its theme and tokens into the page's
  * `:root` before the page's own styles, and says them again in
- * `nessa/host-context` when they change. This package's defaults sit in a
- * cascade layer (`plugin.css`), so what Nessa writes wins; the page holds the
+ * `nessa/host-context` when they change. The defaults sit in a
+ * cascade layer (`app/tokens.css`), so what Nessa writes wins; the page holds the
  * result on `body`, where the dark defaults also apply for the tokens Nessa
  * does not send, such as the chart's.
  */

@@ -1,7 +1,8 @@
 /**
  * Writes the experiments app's token defaults from nessa_ui's theme.css at
  * the commit `packages/app-shell/src/theming/nessa-ui-tokens.ts` names.
- * The app's sources say which custom properties to keep. The output is
+ * The app's sources say which custom properties to keep. They sit in a
+ * cascade layer, so what a host writes on the page wins. The output is
  * `extensions/experiments/app/tokens.css`. Do not edit that file.
  *
  *   node scripts/experiments-tokens.mjs
@@ -28,12 +29,14 @@ function files(directory) {
 
 function used() {
   const names = new Set()
+  const own = new Set()
   const pattern = /var\(\s*(--[A-Za-z0-9-]+)/g
   for (const path of files(app)) {
     const text = readFileSync(path, "utf8")
     for (const match of text.matchAll(pattern)) names.add(match[1])
+    for (const match of text.matchAll(/(--[A-Za-z0-9-]+)["'\]]*\s*:/g)) own.add(match[1])
   }
-  return names
+  return names.difference(own)
 }
 
 function strip(css) {
@@ -93,14 +96,16 @@ const css = `/*
  * commit packages/app-shell/src/theming/nessa-ui-tokens.ts names.
  * Regenerate with node scripts/experiments-tokens.mjs. Do not edit.
  */
-:root {
-  color-scheme: ${lightScheme.scheme ?? "light"};
-${light.lines.join("\n")}
-}
+@layer defaults {
+  :root {
+    color-scheme: ${lightScheme.scheme ?? "light"};
+${light.lines.map((line) => `  ${line}`).join("\n")}
+  }
 
-:where([data-nessa-mode="dark"]) {
-  color-scheme: ${dark.scheme ?? "dark"};
-${dark.lines.join("\n")}
+  :where([data-nessa-mode="dark"]) {
+    color-scheme: ${dark.scheme ?? "dark"};
+${dark.lines.map((line) => `  ${line}`).join("\n")}
+  }
 }
 `
 writeFileSync(out, css)

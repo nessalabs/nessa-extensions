@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "appId": "experiments",
-  "packageVersion": "0.2.0",
+  "packageVersion": "0.2.1",
   "entrypoint": "index.html",
   "icon": null,
   "requestedCapabilities": ["records", "create", "send", "tabs"],

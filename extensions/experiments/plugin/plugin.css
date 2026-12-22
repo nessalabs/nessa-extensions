@@ -1,4 +1,4 @@
-@import "../app/tokens.css" layer(defaults);
+@import "../app/tokens.css";
 
 .plugin {
   box-sizing: border-box;
