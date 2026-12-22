@@ -66,8 +66,14 @@ export function received(mirror: Mirror, page: RecordPage): Mirror {
     : { shown: next, arriving: undefined, cursor: page.cursor }
 }
 
-/** `mirror` with a record this page wrote, once Nessa said its revision. O(records held). */
+/**
+ * `mirror` with a record this page wrote, once Nessa said its revision. When
+ * the pages have already gone past that revision they hold the record, a later
+ * one, or its deletion, and stay as they are. O(records held).
+ */
 export function written(mirror: Mirror, record: HeldRecord): Mirror {
+  if (mirror.cursor !== undefined && mirror.cursor.revision >= record.revision)
+    return mirror
   const add = (records: Records | undefined) =>
     records === undefined ? undefined : new Map(records).set(record.key, record)
   return { ...mirror, shown: add(mirror.shown), arriving: add(mirror.arriving) }

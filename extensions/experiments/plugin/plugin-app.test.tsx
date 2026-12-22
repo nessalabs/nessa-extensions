@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { connect } from "./host.ts"
@@ -8,7 +8,7 @@ import { ExperimentPage } from "./experiment-page.tsx"
 import { followTheme } from "./theme.ts"
 import { entries, root, type About } from "./notebook.ts"
 import { PluginApp } from "./plugin-app.tsx"
-import type { Shown, Store } from "./store.ts"
+import { Failed, type Shown, type Store } from "./store.ts"
 
 afterEach(cleanup)
 
@@ -38,6 +38,7 @@ function storeOf(values: Readonly<Record<string, unknown>>, trouble?: string) {
     create: vi.fn<Store["create"]>(async () => ({ id: "x1", trouble: undefined })),
     start: vi.fn<Store["start"]>(async () => undefined),
     tell: vi.fn<Store["tell"]>(async () => undefined),
+    openChat: vi.fn<Store["openChat"]>(async () => undefined),
     remove: vi.fn<Store["remove"]>(async () => undefined),
     save: vi.fn<Store["save"]>(async () => 1),
   } satisfies Store
@@ -115,6 +116,7 @@ describe("the Experiments plugin", () => {
           schedule={schedule}
           onStart={nothing}
           onTell={nothing}
+          onOpenChat={nothing}
           onRemove={nothing}
           onBack={() => undefined}
         />
@@ -125,6 +127,24 @@ describe("the Experiments plugin", () => {
     rerender(page({ ...values, [`${root}x1/plan`]: examples.plan }))
     expect(screen.getByRole("tab", { name: "Overview" })).toBeTruthy()
     expect(screen.getByRole("group", { name: "Delete this experiment?" })).toBeTruthy()
+  })
+
+  it("opens the chat of a started experiment, and says why it could not", async () => {
+    const store = storeOf({ [`${root}x1/about`]: about })
+    store.openChat.mockRejectedValueOnce(new Failed("It is gone."))
+    show(store)
+    fireEvent.click(screen.getByRole("button", { name: /Raise the pass rate/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Open chat" }))
+    await screen.findByText("It is gone.")
+    fireEvent.click(screen.getByRole("button", { name: "Open chat" }))
+    await waitFor(() => expect(screen.queryByText("It is gone.")).toBeNull())
+    expect(store.openChat.mock.lastCall?.[0].about.chat).toBe("chat-1")
+  })
+
+  it("offers no chat before there is one", () => {
+    show(storeOf({ [`${root}x1/about`]: { ...about, started: false } }))
+    fireEvent.click(screen.getByRole("button", { name: /Raise the pass rate/ }))
+    expect(screen.queryByRole("button", { name: "Open chat" })).toBeNull()
   })
 
   it("asks before deleting", async () => {
@@ -209,6 +229,13 @@ describe("the bridge to Nessa", () => {
     message({ jsonrpc: "2.0", id: 2, error: { message: "forbidden" } }, parent)
     await expect(read).resolves.toEqual({ ok: true })
     await expect(refused).rejects.toMatchObject({ code: "forbidden" })
+    void host.openChat("chat-1")
+    expect(posted.at(-1)).toEqual({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "nessa/open",
+      params: { kind: "chat", conversationId: "chat-1" },
+    })
   })
 })
 

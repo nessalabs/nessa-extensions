@@ -17,6 +17,12 @@ function nessa(
   const host: Host = {
     project: () => "ch_aaaaaaaaaa",
     onProject: () => () => undefined,
+    openChat: async (conversationId) => {
+      calls.push({ method: "open", params: { conversationId } })
+      const refused = refuse("open", 1)
+      if (refused !== undefined) throw new Refusal(refused)
+      return {}
+    },
     call: async (method, given) => {
       const params = given as Record<string, unknown>
       calls.push({ method, params })
@@ -195,6 +201,26 @@ describe("the plugin's store", () => {
     const asked = calls.length
     await quiet()
     expect(calls).toHaveLength(asked)
+  })
+
+  it("asks for the experiment's own chat, and says when Nessa doesn't have it", async () => {
+    let gone = false
+    const { host, calls } = nessa((method) =>
+      gone && method === "open" ? "not_found" : undefined,
+    )
+    const { store } = opened(host)
+    store.watch()
+    await store.create(made, defaultSettings)
+    await quiet()
+    const [entry] = listed(store)
+    if (entry === undefined) throw new Error("nothing was made")
+    await store.openChat(entry)
+    expect(calls.at(-1)).toEqual({
+      method: "open",
+      params: { conversationId: entry.about.chat },
+    })
+    gone = true
+    await expect(store.openChat(entry)).rejects.toThrow(/doesn't list this chat/)
   })
 
   it("leaves an experiment deleted that was deleted while it started", async () => {

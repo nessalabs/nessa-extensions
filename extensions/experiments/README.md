@@ -73,7 +73,7 @@ app/              the MCP App, in the browser
   main.tsx        the document's entry: `mountApp`, declaring inline and fullscreen
   index.html      the document the build inlines into one file
   run-reads.ts    where the full view's runs come from: read again, or already held
-plugin/           Experiments as a Nessa plugin, on Nessa's `nessa/call` bridge
+plugin/           Experiments as a Nessa plugin, on Nessa's `nessa/call` and `nessa/open` bridge
   manifest.json   what the package asks Nessa for, and the page it has
   records.ts      the page's copy of its records, page by page
   notebook.ts     the records as experiments: shapes, defaults, what is left out
@@ -347,9 +347,9 @@ node extensions/experiments/verification/plugin.mjs --browser chromium
 ```
 
 It opens the built plugin page in a frame sandboxed as Nessa's is and drives it
-through `nessa/call`: settings, making an experiment, records arriving, one
-repaired, and deleting it. Its host answers from memory, so it does not establish
-what Nessa allows; nessa-agent's `app-frame-records` story does that part.
+through Nessa's messages: settings, making an experiment, opening its chat, records
+arriving, one repaired, and deleting it. Its host answers from memory, so it does not establish
+what Nessa allows; nessa-agent's `app-frame-records` and `app-frame-open-chat` stories do that part.
 
 The large-input verifier runs after `pnpm build`:
 

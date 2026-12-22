@@ -46,6 +46,12 @@ describe("the records the page holds", () => {
     ).toBeUndefined()
   })
 
+  it("keeps what the pages brought when they went past a write before its answer came", () => {
+    const held = received(emptyMirror, page([["a", 3]]))
+    expect(written(held, { key: "a", value: "mine", revision: 2 })).toBe(held)
+    expect(written(held, { key: "deleted", value: "mine", revision: 1 })).toBe(held)
+  })
+
   it("keeps the same copy when nothing changed, so nothing is drawn again", () => {
     const held = received(emptyMirror, page([["a", 1]]))
     expect(received(held, page([])).shown).toBe(held.shown)

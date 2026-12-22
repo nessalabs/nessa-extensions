@@ -3,7 +3,7 @@
  *
  * Node 24, after pnpm build. Drives the built plugin page through its own
  * bridge, in a frame sandboxed as Nessa's is: settings, making an experiment,
- * records arriving while it is open, a record repaired, and deleting it. The
+ * its chat opened, records arriving while it is open, a record repaired, and deleting it. The
  * host here answers `nessa/call` from memory and plays the agent; it stands
  * for the bridge's messages, not for Nessa's rules. Both engines run unless
  * one is named, and a missing one fails the run.
@@ -83,6 +83,10 @@ function host({ html, examples }) {
     if (source !== frame.contentWindow) return
     if (data.method === "nessa/ready")
       say({ method: "nessa/app-context", params: { projectId: "ch_verify" } })
+    if (data.method === "nessa/open") {
+      window.opened = data.params
+      say({ id: data.id, result: {} })
+    }
     if (data.method !== "nessa/call") return
     try {
       say({ id: data.id, result: answers[data.params.method](data.params.params) })
@@ -141,6 +145,14 @@ try {
     await app.getByLabel("Name").press("Enter")
     await app.getByText(/The agent is planning/).waitFor()
 
+    await press("Open chat")
+    await window.waitForFunction(
+      () =>
+        globalThis.opened?.kind === "chat" &&
+        [...globalThis.held.values()].some(
+          ({ json }) => JSON.parse(json).chat === globalThis.opened.conversationId,
+        ),
+    )
     await press("Delete experiment")
     await app.getByRole("tab", { name: "Overview" }).waitFor()
     await press("Keep")

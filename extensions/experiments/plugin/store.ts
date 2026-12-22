@@ -78,6 +78,7 @@ export interface Store {
   create(made: NewExperiment, settings: Settings): Promise<Created>
   start(entry: Entry, settings: Settings): Promise<void>
   tell(entry: Entry): Promise<void>
+  openChat(entry: Entry): Promise<void>
   remove(entry: Entry): Promise<void>
   /** Saves over the settings at `revision`, 0 for none; answers the new revision. */
   save(settings: Settings, revision: number): Promise<number>
@@ -165,9 +166,9 @@ export function experimentStore(host: Host, timing: Timing): Store {
     }
   }
 
-  const ask = async (method: string, params: unknown) => {
+  const inWords = async (asked: Promise<unknown>) => {
     try {
-      return await host.call(method, params)
+      return await asked
     } catch (cause) {
       throw new Failed(
         refusalText(cause),
@@ -175,6 +176,8 @@ export function experimentStore(host: Host, timing: Timing): Store {
       )
     }
   }
+
+  const ask = (method: string, params: unknown) => inWords(host.call(method, params))
 
   const write = async (key: string, value: unknown, ifRevision?: number) => {
     const answer = (await ask("record.write", {
@@ -293,6 +296,17 @@ export function experimentStore(host: Host, timing: Timing): Store {
         timing.newId(),
         timing.newId(),
       )
+    },
+    openChat: async (entry) => {
+      try {
+        await inWords(host.openChat(entry.about.chat))
+      } catch (cause) {
+        throw cause instanceof Failed && cause.code === "not_found"
+          ? new Failed(
+              "Nessa doesn't list this chat. If it was just started, try again; otherwise it was deleted.",
+            )
+          : cause
+      }
     },
     remove: async (entry) => {
       for (const key of entry.keys) await ask("record.delete", { key })
