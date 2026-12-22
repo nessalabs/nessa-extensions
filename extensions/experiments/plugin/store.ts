@@ -1,17 +1,18 @@
 /**
  * The page's one copy of its records, and what it asks Nessa to do with
  * them. `watch` reads what changed since the last read, again and again,
- * while the page is on screen; every write is read back the same way, so
- * there is one path from Nessa to the screen.
+ * while the page is on screen. A write is held once Nessa has answered it, at
+ * the revision Nessa gave it, so what is done next never uses what it replaced.
  *
  * | Event | Result |
  * | --- | --- |
  * | A read fails | What is held stays shown, with why; the next read is tried later, up to 30 s |
- * | A write lands | A read starts at once |
+ * | A write lands | It is shown, and a read starts at once |
+ * | Settings were saved elsewhere since they were opened | The save is refused, and the other one stays |
  * | The page is hidden | Reads stop; showing it reads at once |
  * | Creating stops part way | `about` is there and not started; starting again names the same chat and the same message, so nothing is made twice. Making the chat is asked anew each time: Nessa keeps a refused ask, and would answer it the same way |
  * | A delete stops part way | `about` goes last, so the experiment is still listed and can be deleted again |
- * | An experiment is deleted while it starts | It stays deleted: `about` is only written over the one that was read |
+ * | An experiment is deleted while it starts | It stays deleted: its agent is not told of it when `about` is gone by then, and `about` is only written over the one that was read |
  * | An agent writes on after its experiment is deleted | What has no `about` is deleted too, whenever a read finds some |
  */
 import { bytesOf, brief, maxMessageBytes, repairRequest } from "./brief.ts"
@@ -21,6 +22,7 @@ import {
   emptyMirror,
   received,
   recordPage,
+  written,
   type Mirror,
   type Records,
 } from "./records.ts"
@@ -77,7 +79,8 @@ export interface Store {
   start(entry: Entry, settings: Settings): Promise<void>
   tell(entry: Entry): Promise<void>
   remove(entry: Entry): Promise<void>
-  save(settings: Settings): Promise<void>
+  /** Saves over the settings at `revision`, 0 for none; answers the new revision. */
+  save(settings: Settings, revision: number): Promise<number>
 }
 
 const soon = 1_500
@@ -89,7 +92,7 @@ export function firstMessage(
   about: About,
   settings: Settings,
 ): string | undefined {
-  const written = brief({
+  const message = brief({
     id,
     title: about.title,
     goal: about.goal,
@@ -97,7 +100,7 @@ export function firstMessage(
     instructions: settings.instructions,
     ...(about.folder === undefined ? {} : { folder: about.folder }),
   })
-  return bytesOf(written) <= maxMessageBytes ? written : undefined
+  return bytesOf(message) <= maxMessageBytes ? message : undefined
 }
 
 export function experimentStore(host: Host, timing: Timing): Store {
@@ -174,13 +177,17 @@ export function experimentStore(host: Host, timing: Timing): Store {
   }
 
   const write = async (key: string, value: unknown, ifRevision?: number) => {
-    const answer = await ask("record.write", {
+    const answer = (await ask("record.write", {
       key,
       json: JSON.stringify(value),
       ...(ifRevision === undefined ? {} : { ifRevision }),
-    })
+    })) as { readonly revision?: unknown } | null
+    const revision = answer?.revision
+    if (typeof revision !== "number") throw new Failed()
+    mirror = written(mirror, { key, value, revision })
+    show({ records: mirror.shown, trouble: shown.trouble })
     void read()
-    return (answer as { readonly revision?: number } | null)?.revision
+    return revision
   }
 
   const send = (chat: string, text: string, requestId: string, executionId: string) =>
@@ -196,7 +203,7 @@ export function experimentStore(host: Host, timing: Timing): Store {
   const start = async (
     id: string,
     about: About,
-    revision: number | undefined,
+    revision: number,
     settings: Settings,
   ) => {
     const channelId = host.project()
@@ -211,6 +218,11 @@ export function experimentStore(host: Host, timing: Timing): Store {
       approvalMode: "auto",
       ...(settings.agent === undefined ? {} : { agent: settings.agent }),
     })
+    const read = (await ask("record.read", { key: `${root}${id}/about` })) as {
+      readonly record?: unknown
+    } | null
+    if (read?.record === undefined || read.record === null)
+      throw new Failed("This experiment was deleted.")
     try {
       await send(about.chat, text, about.requests.send, about.requests.execution)
     } catch (cause) {
@@ -286,8 +298,6 @@ export function experimentStore(host: Host, timing: Timing): Store {
       for (const key of entry.keys) await ask("record.delete", { key })
       void read()
     },
-    save: async (settings) => {
-      await write(settingsKey, settings)
-    },
+    save: (settings, revision) => write(settingsKey, settings, revision),
   }
 }

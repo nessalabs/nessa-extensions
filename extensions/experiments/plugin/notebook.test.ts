@@ -121,6 +121,17 @@ describe("an experiment read from its records", () => {
     )
   })
 
+  it("names a table with a key no id can be, rather than dropping the key", () => {
+    const entry = only({
+      plan: examples.plan,
+      "runs/1": {
+        ...settled("kept", "2026-01-05T11:00:00Z", 66),
+        scores: JSON.parse('{"all":66,"__proto__":1}') as unknown,
+      },
+    })
+    expect(entry.problems.map((problem) => problem.key)).toEqual([`${root}x1/runs/1`])
+  })
+
   it("names the plan when the plan is what is wrong", () => {
     const entry = only({
       plan: { ...examples.plan, baseline: { score: 1, measures: { nothing: 1 } } },
@@ -217,7 +228,7 @@ describe("what the agent is told", () => {
     const written = repairRequest(
       Array.from({ length: 40 }, (_, index) => ({
         key: `${root}x1/runs/${index + 1}`,
-        message: "m".repeat(900),
+        message: "測".repeat(900),
       })),
     )
     expect(bytesOf(written)).toBeLessThanOrEqual(maxMessageBytes)

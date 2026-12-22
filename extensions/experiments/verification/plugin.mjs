@@ -61,6 +61,7 @@ function host({ html, examples }) {
         throw new Error("app_record_conflict")
       return write(key, JSON.parse(json))
     },
+    "record.read": ({ key }) => ({ record: held.get(key) }),
     "record.delete": ({ key }) => {
       const deleted = held.delete(key)
       if (deleted) deletions += 1

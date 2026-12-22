@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { Refusal, type Host } from "./host.ts"
 import { entries, root } from "./notebook.ts"
-import { defaultSettings } from "./settings.ts"
+import { defaultSettings, settingsOf } from "./settings.ts"
 import { experimentStore, Failed, type Store } from "./store.ts"
 
 /** Nessa's records and chats, as `record.*` and `conversation.*` answer. */
@@ -42,6 +42,7 @@ function nessa(
         held.set(key, { key, json: String(params.json), revision })
         return { revision }
       }
+      if (method === "record.read") return { record: held.get(key) }
       if (method === "record.delete") {
         if (held.delete(key)) deletions += 1
         return { deleted: true }
@@ -95,6 +96,7 @@ describe("the plugin's store", () => {
     ).toEqual([
       "record.write",
       "conversation.create",
+      "record.read",
       "conversation.send",
       "record.write",
     ])
@@ -206,6 +208,34 @@ describe("the plugin's store", () => {
     expect([...held.keys()]).toEqual([])
   })
 
+  it("tells no agent of an experiment that was deleted before its chat was made", async () => {
+    const { host, calls, held } = nessa((method) => {
+      if (method === "conversation.create") held.clear()
+      return undefined
+    })
+    const { store } = opened(host)
+    store.watch()
+    expect((await store.create(made, defaultSettings)).trouble).toContain("deleted")
+    expect(calls.some((each) => each.method === "conversation.send")).toBe(false)
+  })
+
+  it("uses saved settings at once, and refuses a save over someone else's", async () => {
+    let down = false
+    const { host } = nessa((method) =>
+      down && method === "record.list" ? "too_many_requests" : undefined,
+    )
+    const { store } = opened(host)
+    store.watch()
+    await quiet()
+    down = true
+    const saved = await store.save({ runs: 5, instructions: "new" }, 0)
+    expect(settingsOf(store.shown().records ?? new Map()).instructions).toBe("new")
+    await expect(store.save(defaultSettings, 0)).rejects.toMatchObject({
+      code: "app_record_conflict",
+    })
+    await store.save(defaultSettings, saved)
+  })
+
   it("deletes what an agent writes after its experiment is gone", async () => {
     // The first try to clean up is refused; the read after it tries again.
     const { host, held } = nessa((method, asked) =>
@@ -235,7 +265,7 @@ describe("the plugin's store", () => {
     store.watch()
     const { id } = await store.create(made, defaultSettings)
     await host.call("record.write", { key: `${root}${id}/notes/1`, json: "{}" })
-    await store.save(defaultSettings)
+    await store.save(defaultSettings, 0)
     await quiet()
     const [entry] = listed(store)
     if (entry === undefined) throw new Error("the experiment is not listed")

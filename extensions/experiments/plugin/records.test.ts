@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { emptyMirror, received, recordPage, type RecordPage } from "./records.ts"
+import { emptyMirror, received, recordPage, written, type RecordPage } from "./records.ts"
 
 const page = (
   keys: readonly (readonly [string, number])[],
@@ -33,6 +33,17 @@ describe("the records the page holds", () => {
     const next = received(held, page([["a", 3]]))
     expect(shown(next)).toEqual(["a", "b"])
     expect(next.shown?.get("a")?.revision).toBe(3)
+  })
+
+  it("holds what this page wrote, and an older page does not undo it", () => {
+    const held = received(emptyMirror, page([["a", 1]]))
+    const next = written(held, { key: "a", value: "mine", revision: 4 })
+    expect(next.shown?.get("a")?.value).toBe("mine")
+    expect(received(next, page([["a", 3]])).shown?.get("a")?.value).toBe("mine")
+    expect(received(next, page([["a", 5]])).shown?.get("a")?.value).toBe(5)
+    expect(
+      written(emptyMirror, { key: "a", value: 1, revision: 1 }).shown,
+    ).toBeUndefined()
   })
 
   it("keeps the same copy when nothing changed, so nothing is drawn again", () => {

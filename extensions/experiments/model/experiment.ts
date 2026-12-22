@@ -38,7 +38,7 @@ export type Score = z.output<typeof score>
  * (zod 4.6) where its key schema would refuse it as an id. It runs in the
  * same parse, before the record; `validation.test.ts` holds both.
  */
-function refuseProto(input: unknown, context: z.RefinementCtx) {
+export function refuseProto(input: unknown, context: z.RefinementCtx) {
   if (input !== null && typeof input === "object" && Object.hasOwn(input, "__proto__")) {
     context.addIssue({
       code: "custom",
@@ -54,7 +54,7 @@ const scores = z
   .superRefine(refuseProto)
   .pipe(z.record(id, score).readonly())
 /** Measures by guardrail id. */
-const measures = z
+export const measures = z
   .custom<Readonly<Record<string, number>>>()
   .superRefine(refuseProto)
   .pipe(z.record(id, value).readonly())

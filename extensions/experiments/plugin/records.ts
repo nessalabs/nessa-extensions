@@ -6,6 +6,7 @@
  * | --- | --- |
  * | The first page, more to come | Nothing is shown until the last one |
  * | A page after a cursor | What changed replaces what was held, by key |
+ * | A write of this page's was answered | It is held at once, at its revision; an older page does not undo it |
  * | A page that restarted (a record was deleted) | A new copy is built aside and swapped in whole |
  */
 
@@ -55,10 +56,21 @@ export function received(mirror: Mirror, page: RecordPage): Mirror {
   if (!fresh && !page.more && mirror.arriving === undefined && page.records.length === 0)
     return { ...mirror, cursor: page.cursor }
   const next = new Map(base)
-  for (const record of page.records) next.set(record.key, record)
+  for (const record of page.records) {
+    const held = next.get(record.key)
+    if (held === undefined || held.revision <= record.revision)
+      next.set(record.key, record)
+  }
   return page.more
     ? { shown: mirror.shown, arriving: next, cursor: page.cursor }
     : { shown: next, arriving: undefined, cursor: page.cursor }
+}
+
+/** `mirror` with a record this page wrote, once Nessa said its revision. O(records held). */
+export function written(mirror: Mirror, record: HeldRecord): Mirror {
+  const add = (records: Records | undefined) =>
+    records === undefined ? undefined : new Map(records).set(record.key, record)
+  return { ...mirror, shown: add(mirror.shown), arriving: add(mirror.arriving) }
 }
 
 function isObject(value: unknown): value is Readonly<Record<string, unknown>> {

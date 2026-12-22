@@ -22,17 +22,23 @@ type Saving =
 
 export function SettingsPage({
   settings,
+  revision,
   onSave,
   onBack,
 }: {
   readonly settings: Settings
-  readonly onSave: (settings: Settings) => Promise<void>
+  /** The revision `settings` were read at, 0 when none were saved. */
+  readonly revision: number
+  readonly onSave: (settings: Settings, revision: number) => Promise<number>
   readonly onBack: () => void
 }) {
   const id = useId()
   const [agent, setAgent] = useState(settings.agent ?? "")
   const [runs, setRuns] = useState(String(settings.runs))
   const [instructions, setInstructions] = useState(settings.instructions)
+  // What the fields started from, not the newest: a save made elsewhere since is
+  // refused rather than overwritten unseen.
+  const [from, setFrom] = useState(revision)
   const [saving, setSaving] = useState<Saving>({ status: "idle" })
   const spend = Number(runs)
   const tooLong = bytesOf(instructions) > maxInstructionBytes
@@ -46,7 +52,8 @@ export function SettingsPage({
     if (!ready || saving.status === "saving") return
     setSaving({ status: "saving", edited: false })
     try {
-      await onSave({ runs: spend, instructions, ...(agent === "" ? {} : { agent }) })
+      const next = { runs: spend, instructions, ...(agent === "" ? {} : { agent }) }
+      setFrom(await onSave(next, from))
       setSaving((now) =>
         now.status === "saving" && now.edited ? { status: "idle" } : { status: "saved" },
       )

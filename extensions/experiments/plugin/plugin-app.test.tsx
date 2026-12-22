@@ -39,7 +39,7 @@ function storeOf(values: Readonly<Record<string, unknown>>, trouble?: string) {
     start: vi.fn<Store["start"]>(async () => undefined),
     tell: vi.fn<Store["tell"]>(async () => undefined),
     remove: vi.fn<Store["remove"]>(async () => undefined),
-    save: vi.fn<Store["save"]>(async () => undefined),
+    save: vi.fn<Store["save"]>(async () => 1),
   } satisfies Store
 }
 const schedule = { after: () => () => undefined }
@@ -159,7 +159,7 @@ describe("the Experiments plugin", () => {
     const store = storeOf({})
     const finish: (() => void)[] = []
     store.save.mockImplementation(
-      () => new Promise((resolve) => finish.push(() => resolve(undefined))),
+      () => new Promise((resolve) => finish.push(() => resolve(finish.length))),
     )
     show(store)
     fireEvent.click(screen.getByRole("button", { name: "Settings" }))

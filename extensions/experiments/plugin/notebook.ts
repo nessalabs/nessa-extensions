@@ -19,7 +19,14 @@
 import { z } from "zod/v4"
 
 import { limit, metric as metricShape } from "../model/definition.ts"
-import { cases, changedFile, progress, score } from "../model/experiment.ts"
+import {
+  cases,
+  changedFile,
+  measures,
+  progress,
+  refuseProto,
+  score,
+} from "../model/experiment.ts"
 import {
   validateExperiment,
   type Experiment,
@@ -41,6 +48,11 @@ const time = z
 
 /** A score as a number, or with the half-width of its interval. */
 const scoreWritten = z.union([value.transform((mean) => ({ mean })), score])
+
+const scoresWritten = z
+  .custom<Readonly<Record<string, z.input<typeof scoreWritten>>>>()
+  .superRefine(refuseProto)
+  .pipe(z.record(id, scoreWritten))
 
 /** What the page writes when an experiment is made. */
 export const about = z.strictObject({
@@ -67,8 +79,8 @@ const plan = z.strictObject({
   baseline: z
     .strictObject({
       score: scoreWritten.exactOptional(),
-      scores: z.record(id, scoreWritten).exactOptional(),
-      measures: z.record(id, value).exactOptional(),
+      scores: scoresWritten.exactOptional(),
+      measures: measures.exactOptional(),
     })
     .exactOptional(),
   /** What each run is scored on, when that is more than one set. The climb follows the first. */
@@ -94,8 +106,8 @@ const run = z.strictObject({
   /** The run it was built on; the baseline when absent. */
   parent: number.int().min(1).exactOptional(),
   score: scoreWritten.exactOptional(),
-  scores: z.record(id, scoreWritten).exactOptional(),
-  measures: z.record(id, value).exactOptional(),
+  scores: scoresWritten.exactOptional(),
+  measures: measures.exactOptional(),
   area: id.exactOptional(),
   agent: id.exactOptional(),
   progress: progress.exactOptional(),

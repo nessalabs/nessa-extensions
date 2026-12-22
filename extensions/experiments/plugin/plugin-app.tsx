@@ -11,7 +11,7 @@ import { ListPage } from "./list-page.tsx"
 import { NewPage } from "./new-page.tsx"
 import { entries } from "./notebook.ts"
 import { SettingsPage } from "./settings-page.tsx"
-import { settingsOf } from "./settings.ts"
+import { settingsKey, settingsOf } from "./settings.ts"
 import type { Store } from "./store.ts"
 import "../app/experiment.css"
 import "./plugin.css"
@@ -49,6 +49,11 @@ export function PluginApp({
     () => (records === undefined ? undefined : settingsOf(records)),
     [records],
   )
+  const open =
+    place.at === "experiment" ? all.find((entry) => entry.id === place.id) : undefined
+  // One that was here and is gone was deleted, by this window or another.
+  const [seen, setSeen] = useState<string | undefined>()
+  if (open !== undefined && seen !== open.id) setSeen(open.id)
   const toList = () => setPlace({ at: "list" })
 
   if (settings === undefined)
@@ -57,8 +62,6 @@ export function PluginApp({
         {trouble ?? "Loading experiments…"}
       </p>
     )
-  const open =
-    place.at === "experiment" ? all.find((entry) => entry.id === place.id) : undefined
   const page = (() => {
     switch (place.at) {
       case "new":
@@ -84,7 +87,14 @@ export function PluginApp({
           />
         )
       case "settings":
-        return <SettingsPage settings={settings} onSave={store.save} onBack={toList} />
+        return (
+          <SettingsPage
+            settings={settings}
+            revision={records?.get(settingsKey)?.revision ?? 0}
+            onSave={store.save}
+            onBack={toList}
+          />
+        )
       case "experiment":
         if (open !== undefined)
           return (
@@ -105,7 +115,9 @@ export function PluginApp({
         return (
           <section className="plugin-page">
             <p className="plugin-muted" role="status">
-              Loading the experiment…
+              {place.id === seen
+                ? "This experiment was deleted."
+                : "Loading the experiment…"}
             </p>
             <button type="button" className="plugin-button" onClick={toList}>
               Back

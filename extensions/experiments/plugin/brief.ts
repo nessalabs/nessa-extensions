@@ -100,13 +100,30 @@ ${show(examples.note)}`,
   ].join("\n\n")
 }
 
+/** The most of one problem's text to repeat: ten, with their keys, fit one message. */
+const maxProblemBytes = 450
+
+/** The start of `written` that fits `limit` UTF-8 bytes. O(written). */
+function cut(written: string, limit: number): string {
+  let kept = ""
+  let bytes = 0
+  for (const character of written) {
+    bytes += bytesOf(character)
+    if (bytes > limit) break
+    kept += character
+  }
+  return kept
+}
+
 /** Asks the agent to write again what the page could not show. */
 export function repairRequest(problems: readonly RecordProblem[]): string {
   const shown = problems.slice(0, 10)
   const rest = problems.length - shown.length
   return [
     "Some records you wrote cannot be shown. Please write them again in the shape your first message gives, without changing what was measured:",
-    ...shown.map((problem) => `- ${problem.key}: ${problem.message.slice(0, 300)}`),
+    ...shown.map(
+      (problem) => `- ${problem.key}: ${cut(problem.message, maxProblemBytes)}`,
+    ),
     ...(rest > 0 ? [`- and ${rest} more like these`] : []),
   ].join("\n")
 }

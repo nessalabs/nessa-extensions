@@ -111,7 +111,12 @@ function Remove({ onRemove }: { readonly onRemove: () => Promise<void> }) {
         >
           Delete
         </button>
-        <button type="button" className="plugin-button" onClick={() => setAsking(false)}>
+        <button
+          type="button"
+          className="plugin-button"
+          disabled={remove.pending}
+          onClick={() => setAsking(false)}
+        >
           Keep
         </button>
       </div>

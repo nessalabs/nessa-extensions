@@ -90,6 +90,7 @@ const said: Readonly<Record<string, string>> = {
   app_session_closed: "Nessa closed the connection. Try again.",
   too_many_requests: "Nessa is busy. Try again.",
   app_records_full: "There is no room for more. Delete an experiment you no longer need.",
+  app_record_conflict: "This was changed in another window. Go back and open it again.",
   app_limit_reached: "Too many experiments are running. Try again when one ends.",
   agent_not_configured: "That agent isn't set up in Nessa. Choose another in Settings.",
 }
