@@ -244,7 +244,7 @@ export function ExperimentPage({
         {problems.length === 0 ? null : (
           <Problems key={entry.problemsRevision} problems={problems} onTell={onTell} />
         )}
-        {entry.started ? <OpenChat onOpen={onOpenChat} /> : null}
+        {entry.started && !entry.broken ? <OpenChat onOpen={onOpenChat} /> : null}
         <Remove onRemove={onRemove} />
       </footer>
     </div>
