@@ -155,6 +155,26 @@ describe("the Experiments plugin", () => {
     expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe("Kept")
   })
 
+  it("says Saved only for what the fields still hold", async () => {
+    const store = storeOf({})
+    const finish: (() => void)[] = []
+    store.save.mockImplementation(
+      () => new Promise((resolve) => finish.push(() => resolve(undefined))),
+    )
+    show(store)
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    const runs = screen.getByLabelText(/Most runs/)
+    fireEvent.change(runs, { target: { value: "5" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    fireEvent.change(runs, { target: { value: "6" } })
+    await act(async () => finish[0]?.())
+    expect(screen.queryByText("Saved")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    await act(async () => finish[1]?.())
+    expect(screen.getByText("Saved")).toBeTruthy()
+    expect(store.save.mock.calls.map(([saved]) => saved.runs)).toEqual([5, 6])
+  })
+
   it("says when what is shown may be old", () => {
     show(storeOf({}, "Nessa is busy. Try again."))
     expect(screen.getByRole("status").textContent).toContain("may be out of date")

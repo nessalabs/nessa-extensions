@@ -15,7 +15,8 @@ const agents = [
 
 type Saving =
   | { readonly status: "idle" }
-  | { readonly status: "saving" }
+  /** `edited`: the fields moved on from what is being saved. */
+  | { readonly status: "saving"; readonly edited: boolean }
   | { readonly status: "saved" }
   | { readonly status: "failed"; readonly message: string }
 
@@ -36,14 +37,19 @@ export function SettingsPage({
   const spend = Number(runs)
   const tooLong = bytesOf(instructions) > maxInstructionBytes
   const ready = Number.isInteger(spend) && spend >= 1 && spend <= 1_000 && !tooLong
-  const edited = () => setSaving({ status: "idle" })
+  const edited = () =>
+    setSaving((now) =>
+      now.status === "saving" ? { status: "saving", edited: true } : { status: "idle" },
+    )
 
   const submit = async () => {
     if (!ready || saving.status === "saving") return
-    setSaving({ status: "saving" })
+    setSaving({ status: "saving", edited: false })
     try {
       await onSave({ runs: spend, instructions, ...(agent === "" ? {} : { agent }) })
-      setSaving({ status: "saved" })
+      setSaving((now) =>
+        now.status === "saving" && now.edited ? { status: "idle" } : { status: "saved" },
+      )
     } catch (cause) {
       setSaving({ status: "failed", message: failureText(cause) })
     }
