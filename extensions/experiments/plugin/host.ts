@@ -18,6 +18,8 @@ export class Refusal extends Error {
 
 export interface Host {
   call(method: string, params: unknown): Promise<unknown>
+  /** Shows one of the plugin's own chats in the person's window. */
+  openChat(conversationId: string): Promise<unknown>
   /** The plugin's own project, once Nessa has said which. */
   project(): string | undefined
   onProject(listener: () => void): () => void
@@ -66,16 +68,15 @@ export function connect(self: Window, parent: Window): Host {
   // The frame's own origin is opaque, and so is what holds it: "*" is the
   // only target there is, and nothing secret is ever sent.
   parent.postMessage({ jsonrpc: "2.0", method: "nessa/ready" }, "*")
+  const ask = (method: string, params: unknown) =>
+    new Promise<unknown>((resolve, reject) => {
+      asked += 1
+      waiting.set(asked, { resolve, reject })
+      parent.postMessage({ jsonrpc: "2.0", id: asked, method, params }, "*")
+    })
   return {
-    call: (method, params) =>
-      new Promise((resolve, reject) => {
-        asked += 1
-        waiting.set(asked, { resolve, reject })
-        parent.postMessage(
-          { jsonrpc: "2.0", id: asked, method: "nessa/call", params: { method, params } },
-          "*",
-        )
-      }),
+    call: (method, params) => ask("nessa/call", { method, params }),
+    openChat: (conversationId) => ask("nessa/open", { kind: "chat", conversationId }),
     project: () => project,
     onProject: (listener) => {
       listeners.add(listener)

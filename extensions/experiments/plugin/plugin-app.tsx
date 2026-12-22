@@ -105,6 +105,7 @@ export function PluginApp({
               schedule={schedule}
               onStart={() => store.start(open, settings)}
               onTell={() => store.tell(open)}
+              onOpenChat={() => store.openChat(open)}
               onRemove={async () => {
                 await store.remove(open)
                 setPlace((now) => (now === place ? { at: "list" } : now))

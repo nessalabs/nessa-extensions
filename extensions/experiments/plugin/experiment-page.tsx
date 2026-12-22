@@ -85,6 +85,23 @@ function Problems({
   )
 }
 
+function OpenChat({ onOpen }: { readonly onOpen: () => Promise<void> }) {
+  const open = useAction(onOpen)
+  return (
+    <>
+      <button
+        type="button"
+        className="plugin-button"
+        disabled={open.pending}
+        onClick={() => void open.run()}
+      >
+        Open chat
+      </button>
+      {open.trouble === undefined ? null : <p role="alert">{open.trouble}</p>}
+    </>
+  )
+}
+
 function Remove({ onRemove }: { readonly onRemove: () => Promise<void> }) {
   const [asking, setAsking] = useState(false)
   const remove = useAction(onRemove)
@@ -97,8 +114,8 @@ function Remove({ onRemove }: { readonly onRemove: () => Promise<void> }) {
   return (
     <div className="plugin-confirm" role="group" aria-label="Delete this experiment?">
       <p>
-        This deletes its results. Its chat stays in the Experiments project; stop it there
-        if it is still working.
+        This deletes its results. Its chat stays in the Experiments project; open it first
+        to stop the agent if it is still working.
       </p>
       {remove.trouble === undefined ? null : <p role="alert">{remove.trouble}</p>}
       <div className="plugin-actions">
@@ -188,6 +205,7 @@ export function ExperimentPage({
   schedule,
   onStart,
   onTell,
+  onOpenChat,
   onRemove,
   onBack,
 }: {
@@ -197,6 +215,7 @@ export function ExperimentPage({
   readonly schedule: Schedule
   readonly onStart: () => Promise<void>
   readonly onTell: () => Promise<void>
+  readonly onOpenChat: () => Promise<void>
   readonly onRemove: () => Promise<void>
   readonly onBack: () => void
 }) {
@@ -225,6 +244,7 @@ export function ExperimentPage({
         {problems.length === 0 ? null : (
           <Problems key={entry.problemsRevision} problems={problems} onTell={onTell} />
         )}
+        {entry.started ? <OpenChat onOpen={onOpenChat} /> : null}
         <Remove onRemove={onRemove} />
       </footer>
     </div>
