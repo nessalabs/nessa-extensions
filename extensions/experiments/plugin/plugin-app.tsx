@@ -97,7 +97,7 @@ export function PluginApp({
               onTell={() => store.tell(open)}
               onRemove={async () => {
                 await store.remove(open)
-                toList()
+                setPlace((now) => (now === place ? { at: "list" } : now))
               }}
               onBack={toList}
             />

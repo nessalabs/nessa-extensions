@@ -124,7 +124,8 @@ export function experimentStore(host: Host, timing: Timing): Store {
     try {
       for (const key of orphans(swept)) await host.call("record.delete", { key })
     } catch {
-      // Nobody asked for this and nothing shows it: the next change tries again.
+      // Nobody asked for this and nothing shows it: the next read tries again.
+      swept = undefined
     }
   }
 

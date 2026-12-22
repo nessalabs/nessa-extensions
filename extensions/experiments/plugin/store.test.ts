@@ -207,7 +207,10 @@ describe("the plugin's store", () => {
   })
 
   it("deletes what an agent writes after its experiment is gone", async () => {
-    const { host, held } = nessa()
+    // The first try to clean up is refused; the read after it tries again.
+    const { host, held } = nessa((method, asked) =>
+      method === "record.delete" && asked === 2 ? "too_many_requests" : undefined,
+    )
     const { store, later } = opened(host)
     store.watch()
     const { id } = await store.create(made, defaultSettings)
@@ -216,7 +219,7 @@ describe("the plugin's store", () => {
     if (entry === undefined) throw new Error("the experiment is not listed")
     await store.remove(entry)
     await host.call("record.write", { key: `${root}${id}/runs/1`, json: "{}" })
-    for (let turn = 0; turn < 3; turn += 1) {
+    for (let turn = 0; turn < 4; turn += 1) {
       await quiet()
       later.at(-1)?.run()
     }

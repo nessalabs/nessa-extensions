@@ -339,6 +339,18 @@ strict CSP reports that even when the throw is caught; the app sets
 `jitless` before any schema is built, so the probe does not run. An earlier
 shot of that banner was the fixture slot, which is not this server.
 
+The plugin's verifier runs after `pnpm build`:
+
+```sh
+node extensions/experiments/verification/plugin.mjs
+node extensions/experiments/verification/plugin.mjs --browser chromium
+```
+
+It opens the built plugin page in a frame sandboxed as Nessa's is and drives it
+through `nessa/call`: settings, making an experiment, records arriving, one
+repaired, and deleting it. Its host answers from memory, so it does not establish
+what Nessa allows; nessa-agent's `app-frame-records` story does that part.
+
 The large-input verifier runs after `pnpm build`:
 
 ```sh

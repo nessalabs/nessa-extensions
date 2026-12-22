@@ -138,6 +138,23 @@ describe("the Experiments plugin", () => {
     expect(store.remove).toHaveBeenCalledTimes(1)
   })
 
+  it("stays where a person went while an experiment was being deleted", async () => {
+    const store = storeOf({ [`${root}x1/about`]: about })
+    let finish: (() => void) | undefined
+    store.remove.mockImplementation(
+      () => new Promise((resolve) => (finish = () => resolve(undefined))),
+    )
+    show(store)
+    fireEvent.click(screen.getByRole("button", { name: /Raise the pass rate/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Delete experiment" }))
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }))
+    fireEvent.click(screen.getByRole("button", { name: "Back to all experiments" }))
+    fireEvent.click(screen.getByRole("button", { name: "New experiment" }))
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Kept" } })
+    await act(async () => finish?.())
+    expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe("Kept")
+  })
+
   it("says when what is shown may be old", () => {
     show(storeOf({}, "Nessa is busy. Try again."))
     expect(screen.getByRole("status").textContent).toContain("may be out of date")
