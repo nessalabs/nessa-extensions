@@ -147,6 +147,13 @@ describe("the Experiments plugin", () => {
     expect(screen.queryByRole("button", { name: "Open chat" })).toBeNull()
   })
 
+  it("offers no chat for an experiment that can no longer be read", () => {
+    show(storeOf({ [`${root}x1/about`]: { damaged: true } }))
+    fireEvent.click(screen.getByRole("button", { name: /Experiment x1/ }))
+    expect(screen.getByRole("button", { name: "Delete experiment" })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Open chat" })).toBeNull()
+  })
+
   it("asks before deleting", async () => {
     const store = storeOf({ [`${root}x1/about`]: about })
     show(store)

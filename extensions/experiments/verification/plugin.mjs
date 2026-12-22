@@ -149,6 +149,8 @@ try {
     await window.waitForFunction(
       () =>
         globalThis.opened?.kind === "chat" &&
+        typeof globalThis.opened.conversationId === "string" &&
+        globalThis.opened.conversationId !== "" &&
         [...globalThis.held.values()].some(
           ({ json }) => JSON.parse(json).chat === globalThis.opened.conversationId,
         ),
