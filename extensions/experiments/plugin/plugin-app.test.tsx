@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { connect } from "./host.ts"
 import { examples } from "./brief.ts"
+import { ExperimentPage } from "./experiment-page.tsx"
 import { followTheme } from "./theme.ts"
-import { root, type About } from "./notebook.ts"
+import { entries, root, type About } from "./notebook.ts"
 import { PluginApp } from "./plugin-app.tsx"
 import type { Shown, Store } from "./store.ts"
 
@@ -16,7 +17,7 @@ const about: About = {
   goal: "More cases pass.",
   createdAt: Date.parse("2026-01-05T09:00:00Z"),
   chat: "chat-1",
-  requests: { create: "r1", send: "r2", execution: "r3" },
+  requests: { send: "r2", execution: "r3" },
   started: true,
 }
 
@@ -80,6 +81,50 @@ describe("the Experiments plugin", () => {
       goal: "p95 falls",
       runs: 20,
     })
+  })
+
+  it("stays where a person went while an experiment was being made", async () => {
+    const store = storeOf({ [`${root}x1/about`]: about })
+    let finish: (() => void) | undefined
+    store.create.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ id: "x1", trouble: undefined })
+        }),
+    )
+    show(store)
+    fireEvent.click(screen.getByRole("button", { name: "New experiment" }))
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "A" } })
+    fireEvent.change(screen.getByLabelText(/What to improve/), { target: { value: "B" } })
+    fireEvent.click(screen.getByRole("button", { name: "Start experiment" }))
+    fireEvent.click(screen.getByRole("button", { name: "Back" }))
+    await act(async () => finish?.())
+    expect(screen.getByRole("heading", { name: "Experiments" })).toBeTruthy()
+  })
+
+  it("keeps the question about deleting open when the plan arrives", () => {
+    const values = { [`${root}x1/about`]: about }
+    const page = (held: Readonly<Record<string, unknown>>) => {
+      const [entry] = entries(storeOf(held).shown().records ?? new Map())
+      if (entry === undefined) throw new Error("no entry")
+      const nothing = async () => undefined
+      return (
+        <ExperimentPage
+          entry={entry}
+          startTrouble={undefined}
+          schedule={schedule}
+          onStart={nothing}
+          onTell={nothing}
+          onRemove={nothing}
+          onBack={() => undefined}
+        />
+      )
+    }
+    const { rerender } = render(page(values))
+    fireEvent.click(screen.getByRole("button", { name: "Delete experiment" }))
+    rerender(page({ ...values, [`${root}x1/plan`]: examples.plan }))
+    expect(screen.getByRole("tab", { name: "Overview" })).toBeTruthy()
+    expect(screen.getByRole("group", { name: "Delete this experiment?" })).toBeTruthy()
   })
 
   it("asks before deleting", async () => {

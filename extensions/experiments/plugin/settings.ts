@@ -1,6 +1,7 @@
 /**
  * The plugin's own settings, kept in one record. What cannot be read is the
- * default: a setting is never a reason not to open.
+ * default: a setting is never a reason not to open. Only the page writes them; a
+ * record of that name from an agent is not the person's choice.
  */
 import { z } from "zod/v4"
 
@@ -25,6 +26,7 @@ export type Settings = z.output<typeof settings>
 export const defaultSettings: Settings = { runs: 20, instructions: "" }
 
 export function settingsOf(records: Records): Settings {
-  const read = settings.safeParse(records.get(settingsKey)?.value)
-  return read.success ? read.data : defaultSettings
+  const held = records.get(settingsKey)
+  const read = settings.safeParse(held?.value)
+  return read.success && held?.chat === undefined ? read.data : defaultSettings
 }

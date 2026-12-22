@@ -11,6 +11,7 @@ function nessa(
 ) {
   const held = new Map<string, { key: string; json: string; revision: number }>()
   const calls: { method: string; params: Record<string, unknown> }[] = []
+  const asked = new Map<string, string>()
   let revision = 0
   let deletions = 0
   const host: Host = {
@@ -19,6 +20,12 @@ function nessa(
     call: async (method, given) => {
       const params = given as Record<string, unknown>
       calls.push({ method, params })
+      if (method === "conversation.create" || method === "conversation.send") {
+        const id = String(params.requestId)
+        const said = JSON.stringify(params)
+        if ((asked.get(id) ?? said) !== said) throw new Refusal("submission_conflict")
+        asked.set(id, said)
+      }
       const refused = refuse(
         method,
         calls.filter((each) => each.method === method).length,
@@ -26,7 +33,10 @@ function nessa(
       if (refused !== undefined) throw new Refusal(refused)
       const key = String(params.key)
       if (method === "record.write") {
-        if (params.ifRevision === 0 && held.has(key))
+        if (
+          params.ifRevision !== undefined &&
+          params.ifRevision !== (held.get(key)?.revision ?? 0)
+        )
           throw new Refusal("app_record_conflict")
         revision += 1
         held.set(key, { key, json: String(params.json), revision })
@@ -97,7 +107,7 @@ describe("the plugin's store", () => {
     expect(listed(store)[0]?.about.started).toBe(true)
   })
 
-  it("keeps an experiment that could not start, and starts it with the same ids", async () => {
+  it("keeps an experiment that could not start, and starts it with the same message", async () => {
     const { host, calls } = nessa((method, asked) =>
       method === "conversation.send" && asked === 1 ? "agent_not_configured" : undefined,
     )
@@ -109,7 +119,7 @@ describe("the plugin's store", () => {
     const [entry] = listed(store)
     if (entry === undefined) throw new Error("the experiment is not listed")
     expect(entry.about.started).toBe(false)
-    await store.start(entry.id, entry.about, defaultSettings)
+    await store.start(entry, defaultSettings)
     await quiet()
     expect(listed(store)[0]?.about.started).toBe(true)
     const sent = calls.filter((each) => each.method === "conversation.send")
@@ -127,7 +137,7 @@ describe("the plugin's store", () => {
     await quiet()
     const [entry] = listed(store)
     if (entry === undefined) throw new Error("the experiment is not listed")
-    await store.start(entry.id, entry.about, { ...defaultSettings, agent: "codex" })
+    await store.start(entry, { ...defaultSettings, agent: "codex" })
     await quiet()
     expect(listed(store)[0]?.about.started).toBe(true)
     expect(
@@ -183,6 +193,35 @@ describe("the plugin's store", () => {
     const asked = calls.length
     await quiet()
     expect(calls).toHaveLength(asked)
+  })
+
+  it("leaves an experiment deleted that was deleted while it started", async () => {
+    const { host, held } = nessa((method) => {
+      if (method === "conversation.send") held.clear()
+      return undefined
+    })
+    const { store } = opened(host)
+    store.watch()
+    expect((await store.create(made, defaultSettings)).trouble).toBeUndefined()
+    expect([...held.keys()]).toEqual([])
+  })
+
+  it("deletes what an agent writes after its experiment is gone", async () => {
+    const { host, held } = nessa()
+    const { store, later } = opened(host)
+    store.watch()
+    const { id } = await store.create(made, defaultSettings)
+    await quiet()
+    const [entry] = listed(store)
+    if (entry === undefined) throw new Error("the experiment is not listed")
+    await store.remove(entry)
+    await host.call("record.write", { key: `${root}${id}/runs/1`, json: "{}" })
+    for (let turn = 0; turn < 3; turn += 1) {
+      await quiet()
+      later.at(-1)?.run()
+    }
+    await quiet()
+    expect([...held.keys()]).toEqual([])
   })
 
   it("can delete again after a delete that stopped part way", async () => {

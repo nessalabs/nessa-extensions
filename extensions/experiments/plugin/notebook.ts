@@ -49,7 +49,7 @@ export const about = z.strictObject({
   createdAt: instant,
   chat: text,
   /** The ids its first message is sent with, so a retry sends the same one. */
-  requests: z.strictObject({ create: text, send: text, execution: text }),
+  requests: z.strictObject({ send: text, execution: text }),
   folder: text.exactOptional(),
   runs: number.int().min(1).exactOptional(),
   /** Whether its agent has been given the experiment. */
@@ -132,6 +132,11 @@ export interface RecordProblem {
 export interface Entry {
   readonly id: string
   readonly about: About
+  readonly aboutRevision: number
+  /** `about` can't be read, or an agent wrote over it: all to do is delete it. */
+  readonly broken: boolean
+  /** Its agent has it: the page said so, or the agent has written something. */
+  readonly started: boolean
   /** The newest revision among its records. */
   readonly revision: number
   /** The keys of everything it keeps, for deleting it. `about` is last. */
@@ -139,6 +144,8 @@ export interface Entry {
   /** The experiment, once its plan is written and holds. */
   readonly experiment: Experiment | undefined
   readonly problems: readonly RecordProblem[]
+  /** The newest revision among the records that are not shown, or 0. */
+  readonly problemsRevision: number
 }
 
 const verdicts = [
@@ -234,8 +241,8 @@ function nameOf(key: string): string {
 /**
  * The experiment the records make. What breaks a rule is taken out and the
  * rest is checked again, so one bad record hides itself and what was built
- * on it, never the experiment. O(rounds × records); a round takes out at
- * least one record.
+ * on it, never the experiment. O(rounds × records); a round takes out every
+ * run built on one it takes out, so a long chain is one round.
  */
 function composed(
   experimentId: string,
@@ -344,11 +351,36 @@ function composed(
       const key = keyOf(problem, { runs, agents, notes }, kept) ?? planKey
       if (!out.has(key)) out.set(key, problem.message)
     }
+    if (!out.has(planKey)) builtOn(runs, out)
     for (const [key, message] of out) problems.push({ key, message })
     if (out.has(planKey)) return undefined
     runs = runs.filter((each) => !out.has(each.key))
     agents = agents.filter((each) => !out.has(each.key))
     notes = notes.filter((each) => !out.has(each.key))
+  }
+}
+
+/** Adds to `out` every run built on one that is already there. O(runs). */
+function builtOn(
+  runs: readonly Part<z.output<typeof run>>[],
+  out: Map<string, string>,
+): void {
+  const children = new Map<number, string[]>()
+  for (const { key, value: written } of runs) {
+    if (written.parent === undefined) continue
+    const held = children.get(written.parent)
+    if (held === undefined) children.set(written.parent, [key])
+    else held.push(key)
+  }
+  const next = [...out.keys()]
+  for (let key = next.pop(); key !== undefined; key = next.pop()) {
+    const above = numbered(nameOf(key))
+    if (above === undefined || !key.includes("/runs/")) continue
+    for (const child of children.get(above) ?? []) {
+      if (out.has(child)) continue
+      out.set(child, `it builds on run ${above}, which can't be shown`)
+      next.push(child)
+    }
   }
 }
 
@@ -373,8 +405,7 @@ function keyOf(
 
 type PartName = "runs" | "agents" | "notes"
 
-/** Every experiment `records` holds, newest first. O(records log records). */
-export function entries(records: Records): readonly Entry[] {
+function grouped(records: Records): ReadonlyMap<string, readonly HeldRecord[]> {
   const byExperiment = new Map<string, HeldRecord[]>()
   for (const record of records.values()) {
     if (!record.key.startsWith(root)) continue
@@ -383,9 +414,45 @@ export function entries(records: Records): readonly Entry[] {
     if (held === undefined) byExperiment.set(name, [record])
     else held.push(record)
   }
+  return byExperiment
+}
+
+/** The keys left from experiments that are gone: those with no `about`. */
+export function orphans(records: Records): readonly string[] {
+  return [...grouped(records)].flatMap(([name, held]) =>
+    records.has(`${root}${name}/about`) ? [] : held.map((each) => each.key),
+  )
+}
+
+/** What was last made of the records that start with this one. */
+const lastRead = new WeakMap<
+  HeldRecord,
+  { readonly held: readonly HeldRecord[]; readonly entry: Entry | undefined }
+>()
+
+/** `entryOf`, or what it last answered when none of `held` changed. */
+function entryHeld(name: string, held: readonly HeldRecord[]): Entry | undefined {
+  const [first] = held
+  if (first === undefined) return undefined
+  const last = lastRead.get(first)
+  if (
+    last?.held.length === held.length &&
+    last.held.every((each, index) => each === held[index])
+  )
+    return last.entry
+  const entry = entryOf(name, held)
+  lastRead.set(first, { held, entry })
+  return entry
+}
+
+/**
+ * Every experiment `records` holds, newest first. O(records), and only an
+ * experiment whose records changed is read again.
+ */
+export function entries(records: Records): readonly Entry[] {
   const read: Entry[] = []
-  for (const [name, held] of byExperiment) {
-    const entry = entryOf(name, held)
+  for (const [name, held] of grouped(records)) {
+    const entry = entryHeld(name, held)
     if (entry !== undefined) read.push(entry)
   }
   return read.sort(
@@ -396,8 +463,33 @@ export function entries(records: Records): readonly Entry[] {
 
 function entryOf(name: string, held: readonly HeldRecord[]): Entry | undefined {
   const base = `${root}${name}/`
-  const made = about.safeParse(held.find((each) => each.key === `${base}about`)?.value)
-  if (!made.success) return undefined
+  const revision = Math.max(...held.map((each) => each.revision))
+  const keys = held
+    .map((each) => each.key)
+    .sort((one, other) => rank(one, base) - rank(other, base))
+  const card = held.find((each) => each.key === `${base}about`)
+  if (card === undefined) return undefined
+  const made = about.safeParse(card.value)
+  if (!made.success || card.chat !== undefined)
+    return {
+      id: name,
+      about: {
+        title: `Experiment ${name}`,
+        goal: "What this experiment was made with can't be read any more.",
+        createdAt: 0,
+        chat: "",
+        requests: { send: "", execution: "" },
+        started: true,
+      },
+      aboutRevision: card.revision,
+      broken: true,
+      started: true,
+      revision,
+      keys,
+      experiment: undefined,
+      problems: [],
+      problemsRevision: 0,
+    }
   const problems: RecordProblem[] = []
   const under = (part: PartName) =>
     held
@@ -438,13 +530,26 @@ function entryOf(name: string, held: readonly HeldRecord[]): Entry | undefined {
   return {
     id: name,
     about: made.data,
-    revision: Math.max(...held.map((each) => each.revision)),
-    keys: held
-      .map((each) => each.key)
-      .sort((one, other) => rank(one, base) - rank(other, base)),
+    aboutRevision: card.revision,
+    broken: false,
+    started: made.data.started || held.some((each) => each.chat !== undefined),
+    revision,
+    keys,
     experiment,
     problems,
+    problemsRevision: revisionOf(problems, held),
   }
+}
+
+function revisionOf(
+  problems: readonly RecordProblem[],
+  held: readonly HeldRecord[],
+): number {
+  const named = new Set(problems.map((problem) => problem.key))
+  return held.reduce(
+    (newest, each) => (named.has(each.key) ? Math.max(newest, each.revision) : newest),
+    0,
+  )
 }
 
 /** `about` goes last, so a delete that stops half way can be asked for again. */

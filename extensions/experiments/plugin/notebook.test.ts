@@ -11,7 +11,7 @@ const about: About = {
   goal: "More cases pass.",
   createdAt: Date.parse("2026-01-05T09:00:00Z"),
   chat: "chat-1",
-  requests: { create: "r1", send: "r2", execution: "r3" },
+  requests: { send: "r2", execution: "r3" },
   runs: 4,
   started: true,
 }
@@ -62,6 +62,9 @@ describe("an experiment read from its records", () => {
     expect(entry.experiment?.bestSoFar).toEqual(["run-1"])
     expect(entry.experiment?.runs[0]?.scores).toEqual({ all: { mean: 65.5 } })
     expect(entry.experiment?.definition.budget).toEqual({ runs: 4 })
+    const guarded = entry.experiment?.definition.guardrails.map((each) => each.id)
+    expect(Object.keys(entry.experiment?.baseline.measures ?? {})).toEqual(guarded)
+    expect(Object.keys(entry.experiment?.runs[0]?.measures ?? {})).toEqual(guarded)
   })
 
   it("shows a run before the agent and area it names are written", () => {
@@ -139,6 +142,57 @@ describe("an experiment read from its records", () => {
     expect(read.map((entry) => entry.id)).toEqual(["x2", "x1"])
   })
 
+  it("takes out a long chain built on one bad run without reading it again and again", () => {
+    const parts: Record<string, unknown> = {
+      plan: examples.plan,
+      "runs/1": settled("rejected", "2026-01-05T09:30:00Z", 1),
+    }
+    for (let at = 2; at <= 1_000; at += 1)
+      parts[`runs/${at}`] = {
+        ...settled("rejected", "2026-01-05T11:00:00Z", 1),
+        parent: at - 1,
+      }
+    parts["runs/1001"] = settled("kept", "2026-01-05T11:00:00Z", 66)
+    const entry = only(parts)
+    expect(entry.experiment?.runs.map((each) => each.number)).toEqual([1001])
+    expect(entry.problems).toHaveLength(1_000)
+    expect(entry.problems[1]?.message).toContain("builds on run 1,")
+  })
+
+  it("reads an experiment again only when one of its records changed", () => {
+    const held = records({ ...under({}), ...under({}, "x2") })
+    const before = entries(held)
+    const next = new Map(held)
+    next.set(`${root}x2/plan`, {
+      key: `${root}x2/plan`,
+      value: examples.plan,
+      revision: 9,
+    })
+    const after = entries(next)
+    const of = (read: typeof before, id: string) => read.find((each) => each.id === id)
+    expect(of(after, "x1")).toBe(of(before, "x1"))
+    expect(of(after, "x2")?.experiment).toBeDefined()
+  })
+
+  it("is started once its agent has written, whatever about says", () => {
+    const held = new Map(records(under({ about: { ...about, started: false } })))
+    const key = `${root}x1/notes/1`
+    held.set(key, { key, value: examples.note, revision: 9, chat: "chat-1" })
+    expect(entries(held)[0]?.started).toBe(true)
+  })
+
+  it("stays listed, to be deleted, when an agent writes over about", () => {
+    const key = `${root}x1/about`
+    for (const card of [
+      { key, value: { ...about, goal: "Mine" }, revision: 1, chat: "chat-1" },
+      { key, value: {}, revision: 1 },
+    ]) {
+      const [entry] = entries(new Map([[key, card]]))
+      expect(entry).toMatchObject({ broken: true, keys: [key] })
+      if (entry !== undefined) expect(standing(entry)).toBe("Can't be shown")
+    }
+  })
+
   it("deletes about last", () => {
     expect(only({ plan: examples.plan, "runs/1": examples.run }).keys.at(-1)).toBe(
       `${root}x1/about`,
@@ -177,5 +231,7 @@ describe("the plugin's settings", () => {
     expect(settingsOf(records({ settings: { runs: 0 } }))).toEqual(defaultSettings)
     const kept = { runs: 5, instructions: "x", agent: "codex" }
     expect(settingsOf(records({ settings: kept }))).toEqual(kept)
+    const agents = { key: "settings", value: kept, revision: 1, chat: "chat-1" }
+    expect(settingsOf(new Map([["settings", agents]]))).toEqual(defaultSettings)
   })
 })

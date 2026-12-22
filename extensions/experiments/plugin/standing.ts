@@ -2,7 +2,8 @@
 import type { Entry } from "./notebook.ts"
 
 export function standing(entry: Entry): string {
-  if (!entry.about.started) return "Not started"
+  if (entry.broken) return "Can't be shown"
+  if (!entry.started) return "Not started"
   const { experiment, problems } = entry
   if (experiment === undefined)
     return problems.length > 0 ? "Needs attention" : "Planning"

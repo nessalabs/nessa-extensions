@@ -19,7 +19,14 @@ const openFile: OpenFile = () =>
     reason: "Files open in the experiment's chat.",
   })
 
-function useAction(action: () => Promise<void>) {
+interface Action {
+  readonly pending: boolean
+  readonly trouble: string | undefined
+  readonly done: boolean
+  readonly run: () => Promise<void>
+}
+
+function useAction(action: () => Promise<void>): Action {
   const [pending, setPending] = useState(false)
   const [trouble, setTrouble] = useState<string | undefined>()
   const [done, setDone] = useState(false)
@@ -112,51 +119,19 @@ function Remove({ onRemove }: { readonly onRemove: () => Promise<void> }) {
   )
 }
 
-export function ExperimentPage({
+/** What there is to say before there is a plan to draw. */
+function Unplanned({
   entry,
-  startTrouble,
-  schedule,
-  onStart,
-  onTell,
-  onRemove,
+  trouble,
+  start,
   onBack,
 }: {
   readonly entry: Entry
-  /** Why it did not start when it was made. */
-  readonly startTrouble: string | undefined
-  readonly schedule: Schedule
-  readonly onStart: () => Promise<void>
-  readonly onTell: () => Promise<void>
-  readonly onRemove: () => Promise<void>
+  readonly trouble: string | undefined
+  readonly start: Action
   readonly onBack: () => void
 }) {
-  const start = useAction(onStart)
-  const { experiment, about, problems } = entry
-  const trouble = start.trouble ?? (start.done ? undefined : startTrouble)
-  const foot = (
-    <footer className="plugin-foot">
-      {problems.length === 0 ? null : <Problems problems={problems} onTell={onTell} />}
-      <Remove onRemove={onRemove} />
-    </footer>
-  )
-  if (experiment !== undefined)
-    return (
-      <div className="experiment">
-        <ExperimentSurface
-          experiment={experiment}
-          snapshotToken={0}
-          runsOpenable
-          active
-          open={openFile}
-          schedule={schedule}
-          reads={heldReads}
-          onBack={onBack}
-          backLabel="Back to all experiments"
-          notice={standing(entry)}
-        />
-        {foot}
-      </div>
-    )
+  const { about, broken, started, problems } = entry
   return (
     <section className="plugin-page" aria-label={about.title}>
       <header className="plugin-header">
@@ -173,7 +148,7 @@ export function ExperimentPage({
           Back
         </button>
       </header>
-      {about.started ? (
+      {broken ? null : started ? (
         <p className="plugin-muted" role="status">
           {problems.length > 0
             ? "The plan can't be shown yet."
@@ -198,7 +173,55 @@ export function ExperimentPage({
           </button>
         </div>
       )}
-      {foot}
     </section>
+  )
+}
+
+export function ExperimentPage({
+  entry,
+  startTrouble,
+  schedule,
+  onStart,
+  onTell,
+  onRemove,
+  onBack,
+}: {
+  readonly entry: Entry
+  /** Why it did not start when it was made. */
+  readonly startTrouble: string | undefined
+  readonly schedule: Schedule
+  readonly onStart: () => Promise<void>
+  readonly onTell: () => Promise<void>
+  readonly onRemove: () => Promise<void>
+  readonly onBack: () => void
+}) {
+  const start = useAction(onStart)
+  const { experiment, problems } = entry
+  const trouble = start.trouble ?? (start.done ? undefined : startTrouble)
+  return (
+    <div className={experiment === undefined ? undefined : "experiment"}>
+      {experiment === undefined ? (
+        <Unplanned entry={entry} trouble={trouble} start={start} onBack={onBack} />
+      ) : (
+        <ExperimentSurface
+          experiment={experiment}
+          snapshotToken={0}
+          runsOpenable
+          active
+          open={openFile}
+          schedule={schedule}
+          reads={heldReads}
+          onBack={onBack}
+          backLabel="Back to all experiments"
+          notice={standing(entry)}
+        />
+      )}
+      <footer className="plugin-foot">
+        {problems.length === 0 ? null : (
+          <Problems key={entry.problemsRevision} problems={problems} onTell={onTell} />
+        )}
+        <Remove onRemove={onRemove} />
+      </footer>
+    </div>
   )
 }

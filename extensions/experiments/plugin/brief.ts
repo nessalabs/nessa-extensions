@@ -1,7 +1,7 @@
 /**
  * What an experiment's main agent is told: what to improve, how to work, and
  * the records it writes for the page to show. The shapes are `notebook.ts`'s;
- * `brief.test.ts` parses every example here with them.
+ * `notebook.test.ts` parses every example here with them.
  */
 import type { RecordProblem } from "./notebook.ts"
 import { root } from "./notebook.ts"
@@ -24,7 +24,7 @@ export interface BriefInput {
 export const examples = {
   plan: {
     metric: { name: "Tests passing", unit: "%", better: "up", decimals: 1 },
-    baseline: { score: 62.5 },
+    baseline: { score: 62.5, measures: { cost: 0.95 } },
     noise: 0.5,
     guardrails: [
       {
@@ -85,7 +85,7 @@ Use the nessa-records tool write_record. The value is JSON. Writing a key again 
 
 Key ${at}/plan
 ${show(examples.plan)}
-better is "up" or "down". unit is written straight after a number, so " ms" has a space. A guardrail is optional: bound is "at-most" or "at-least", and relativeTo makes value a ratio of the baseline. For scores on more than one set, add "splits":[{"id":"train","label":"Train"}], and give "scores":{"train":65.5} in place of score.
+better is "up" or "down". unit is written straight after a number, so " ms" has a space. A guardrail is optional: bound is "at-most" or "at-least", and relativeTo makes value a ratio of the baseline. Give each guardrail's number under its id in measures, in the baseline and in every run. For scores on more than one set, add "splits":[{"id":"train","label":"Train"}], and give "scores":{"train":65.5} in place of score.
 
 Key ${at}/runs/1, then /runs/2 and so on
 ${show(examples.run)}

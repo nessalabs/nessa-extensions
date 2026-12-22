@@ -9,12 +9,14 @@
  * | A read fails | What is held stays shown, with why; the next read is tried later, up to 30 s |
  * | A write lands | A read starts at once |
  * | The page is hidden | Reads stop; showing it reads at once |
- * | Creating stops part way | `about` is there and not started; starting again sends the same ids, with the agent the settings name now, so nothing is made twice |
+ * | Creating stops part way | `about` is there and not started; starting again names the same chat and the same message, so nothing is made twice. Making the chat is asked anew each time: Nessa keeps a refused ask, and would answer it the same way |
  * | A delete stops part way | `about` goes last, so the experiment is still listed and can be deleted again |
+ * | An experiment is deleted while it starts | It stays deleted: `about` is only written over the one that was read |
+ * | An agent writes on after its experiment is deleted | What has no `about` is deleted too, whenever a read finds some |
  */
 import { bytesOf, brief, maxMessageBytes, repairRequest } from "./brief.ts"
 import { Refusal, refusalText, type Host } from "./host.ts"
-import { root, type About, type Entry } from "./notebook.ts"
+import { orphans, root, type About, type Entry } from "./notebook.ts"
 import {
   emptyMirror,
   received,
@@ -72,7 +74,7 @@ export interface Store {
   watch(): () => void
   /** Makes an experiment and starts its agent. `trouble` says why it did not start. */
   create(made: NewExperiment, settings: Settings): Promise<Created>
-  start(id: string, about: About, settings: Settings): Promise<void>
+  start(entry: Entry, settings: Settings): Promise<void>
   tell(entry: Entry): Promise<void>
   remove(entry: Entry): Promise<void>
   save(settings: Settings): Promise<void>
@@ -105,6 +107,7 @@ export function experimentStore(host: Host, timing: Timing): Store {
   let watching = 0
   let reading = false
   let again = false
+  let swept: Records | undefined
   let cancel: (() => void) | undefined
   const listeners = new Set<() => void>()
 
@@ -112,6 +115,17 @@ export function experimentStore(host: Host, timing: Timing): Store {
     if (next.records === shown.records && next.trouble === shown.trouble) return
     shown = next
     for (const listener of listeners) listener()
+  }
+
+  /** Deletes what a deleted experiment's agent wrote since. */
+  const sweep = async () => {
+    if (mirror.shown === undefined || mirror.shown === swept) return
+    swept = mirror.shown
+    try {
+      for (const key of orphans(swept)) await host.call("record.delete", { key })
+    } catch {
+      // Nobody asked for this and nothing shows it: the next change tries again.
+    }
   }
 
   const read = async () => {
@@ -137,6 +151,7 @@ export function experimentStore(host: Host, timing: Timing): Store {
         more = page.more || again
       }
       wait = soon
+      await sweep()
     } catch (cause) {
       show({ records: mirror.shown, trouble: refusalText(cause) })
       wait = Math.min(wait * 2, latest)
@@ -158,12 +173,13 @@ export function experimentStore(host: Host, timing: Timing): Store {
   }
 
   const write = async (key: string, value: unknown, ifRevision?: number) => {
-    await ask("record.write", {
+    const answer = await ask("record.write", {
       key,
       json: JSON.stringify(value),
       ...(ifRevision === undefined ? {} : { ifRevision }),
     })
     void read()
+    return (answer as { readonly revision?: number } | null)?.revision
   }
 
   const send = (chat: string, text: string, requestId: string, executionId: string) =>
@@ -176,7 +192,12 @@ export function experimentStore(host: Host, timing: Timing): Store {
       files: [],
     })
 
-  const start = async (id: string, about: About, settings: Settings) => {
+  const start = async (
+    id: string,
+    about: About,
+    revision: number | undefined,
+    settings: Settings,
+  ) => {
     const channelId = host.project()
     if (channelId === undefined) throw new Failed("Experiments isn't set up yet.")
     const text = firstMessage(id, about, settings)
@@ -184,7 +205,7 @@ export function experimentStore(host: Host, timing: Timing): Store {
       throw new Failed("This is too long to send. Shorten the goal or the instructions.")
     await ask("conversation.create", {
       conversationId: about.chat,
-      requestId: about.requests.create,
+      requestId: timing.newId(),
       channelId,
       approvalMode: "auto",
       ...(settings.agent === undefined ? {} : { agent: settings.agent }),
@@ -196,7 +217,12 @@ export function experimentStore(host: Host, timing: Timing): Store {
       // its answer was lost before the settings changed.
       if (!(cause instanceof Failed && cause.code === "submission_conflict")) throw cause
     }
-    await write(`${root}${id}/about`, { ...about, started: true })
+    try {
+      await write(`${root}${id}/about`, { ...about, started: true }, revision)
+    } catch (cause) {
+      // Deleted, or started from another window, since it was read.
+      if (!(cause instanceof Failed && cause.code === "app_record_conflict")) throw cause
+    }
   }
 
   return {
@@ -226,7 +252,6 @@ export function experimentStore(host: Host, timing: Timing): Store {
         createdAt: timing.now(),
         chat: timing.newId(),
         requests: {
-          create: timing.newId(),
           send: timing.newId(),
           execution: timing.newId(),
         },
@@ -238,15 +263,16 @@ export function experimentStore(host: Host, timing: Timing): Store {
         throw new Failed(
           "This is too long to send. Shorten the goal or the instructions.",
         )
-      await write(`${root}${id}/about`, about, 0)
+      const revision = await write(`${root}${id}/about`, about, 0)
       try {
-        await start(id, about, settings)
+        await start(id, about, revision, settings)
       } catch (cause) {
         return { id, trouble: failureText(cause) }
       }
       return { id, trouble: undefined }
     },
-    start,
+    start: (entry, settings) =>
+      start(entry.id, entry.about, entry.aboutRevision, settings),
     tell: async (entry) => {
       await send(
         entry.about.chat,
@@ -259,6 +285,8 @@ export function experimentStore(host: Host, timing: Timing): Store {
       for (const key of entry.keys) await ask("record.delete", { key })
       void read()
     },
-    save: (settings) => write(settingsKey, settings),
+    save: async (settings) => {
+      await write(settingsKey, settings)
+    },
   }
 }

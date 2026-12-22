@@ -17,7 +17,10 @@ const shared = [
 ] as const
 
 function apply(body: HTMLElement, theme: unknown, valueOf: (name: string) => unknown) {
-  if (theme === "dark" || theme === "light") body.dataset.nessaMode = theme
+  if (theme === "dark" || theme === "light") {
+    body.dataset.nessaMode = theme
+    body.style.colorScheme = theme
+  }
   for (const name of shared) {
     const value = valueOf(name)
     if (typeof value === "string" && value.trim() !== "")

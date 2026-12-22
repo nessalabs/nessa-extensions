@@ -68,11 +68,18 @@ export function PluginApp({
             onBack={toList}
             onCreate={async (made) => {
               const created = await store.create(made, settings)
-              setPlace({
-                at: "experiment",
-                id: created.id,
-                ...(created.trouble === undefined ? {} : { trouble: created.trouble }),
-              })
+              // Whoever went back meanwhile stays where they went.
+              setPlace((now) =>
+                now === place
+                  ? {
+                      at: "experiment",
+                      id: created.id,
+                      ...(created.trouble === undefined
+                        ? {}
+                        : { trouble: created.trouble }),
+                    }
+                  : now,
+              )
             }}
           />
         )
@@ -86,7 +93,7 @@ export function PluginApp({
               entry={open}
               startTrouble={place.trouble}
               schedule={schedule}
-              onStart={() => store.start(open.id, open.about, settings)}
+              onStart={() => store.start(open, settings)}
               onTell={() => store.tell(open)}
               onRemove={async () => {
                 await store.remove(open)
