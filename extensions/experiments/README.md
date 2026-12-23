@@ -241,8 +241,8 @@ changed or measured before the plan is approved.
   window; the lead is told the limits too. Money is what the agents report.
 - **A step is kept, then told.** `about` holds what an agent is still to be told,
   under ids of its own, until Nessa has taken it. A step that can't be saved
-  tells nobody; one that is saved is told later when it can't be told now, and
-  heard once.
+  tells nobody; one that is saved is told later when it can't be told now. A
+  send whose answer was lost is looked up in the chat before it is sent anew.
 - **Stopping** reaches the lead, the chats its helpers name or write from, and,
   while no other experiment is under way, any other chat at work in the project.
 - **Deleting** stops the agents and removes the records. The chats stay in the

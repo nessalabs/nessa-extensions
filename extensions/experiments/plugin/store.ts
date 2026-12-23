@@ -35,7 +35,7 @@ import {
   repairRequest,
   suggesting,
 } from "./brief.ts"
-import { chatsListed, openTurns, same, unclaimed } from "./chats.ts"
+import { chatsListed, hasTurn, openTurns, same, unclaimed } from "./chats.ts"
 import { refusalText, type Nessa } from "./host.ts"
 import {
   aboutRead,
@@ -162,12 +162,13 @@ const restingFor = 20_000
 const over = new Set([
   "not_found",
   "conversation_not_found",
+  "conversation_deleted",
   "stale_execution",
   "execution_not_active",
 ])
 
 /** What asking for a chat answers when it was deleted, or never made. */
-const gone = new Set(["not_found", "conversation_not_found"])
+const gone = new Set(["not_found", "conversation_not_found", "conversation_deleted"])
 
 const refusedWith = (cause: unknown, codes: ReadonlySet<string>) =>
   cause instanceof Failed && codes.has(cause.code ?? "")
@@ -364,74 +365,121 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
   }
 
   /**
-   * Sends what `kept` owes. Asked again after its answer was lost, it goes out
-   * under the same ids. A message for a chat that is gone is owed no longer.
+   * Sends under `ids`. Nessa never sends again under the ids of a send that
+   * failed, and can't say whether it arrived: the chat can. When it did not,
+   * the message gets new ids, which `renew` keeps before they are used.
    */
-  const deliver = async ({ id, about, revision }: Kept): Promise<Kept> => {
-    const { owed, ...rest } = about
-    if (owed === undefined) return { id, about, revision }
+  const sendOnce = async (
+    chat: string,
+    text: string,
+    ids: { readonly send: string; readonly execution: string },
+    renew: (ids: { readonly send: string; readonly execution: string }) => Promise<void>,
+  ) => {
+    try {
+      await send(chat, text, ids.send, ids.execution)
+    } catch (cause) {
+      if (!refusedWith(cause, new Set(["submission_unresolved"]))) throw cause
+      if (hasTurn(await inWords(nessa.client.conversation.read(chat)), ids.execution))
+        return
+      const fresh = { send: timing.newId(), execution: timing.newId() }
+      await renew(fresh)
+      await send(chat, text, fresh.send, fresh.execution)
+    }
+  }
+
+  /**
+   * Sends what `kept` owes, writes down what goes with it, and owes it no
+   * longer. All of it can be done again when it stops part way. A message for a
+   * chat that is gone is dropped, and `gone` says so.
+   */
+  const deliver = async (kept: Kept): Promise<Kept & { readonly gone?: Failed }> => {
+    const { id, about } = kept
+    let { revision } = kept
+    let { owed } = about
+    if (owed === undefined) return kept
+    const { owed: _owed, ...rest } = about
     const key = `${root}${id}/about`
+    const { chat, text, begins, records: notes } = owed
     tried.set(id, timing.now())
     try {
-      await send(owed.chat, owed.text, owed.send, owed.execution)
+      await sendOnce(chat, text, owed, async (ids) => {
+        owed = { chat, text, begins, records: notes, ...ids }
+        revision = await write(key, { ...rest, owed }, revision)
+      })
     } catch (cause) {
-      if (refusedWith(cause, gone)) await write(key, rest, revision)
-      throw cause
+      if (!(cause instanceof Failed && refusedWith(cause, gone))) throw cause
+      const { clock } = rest
+      // Nobody is there to work on it.
+      const made: About = begins
+        ? {
+            ...rest,
+            clock: { spent: clock?.spent ?? 0 },
+            ended: { at: timing.now(), why: "Its agent's chat was deleted." },
+          }
+        : rest
+      return {
+        id,
+        about: made,
+        revision: await write(key, made, revision),
+        gone: cause,
+      }
     }
+    for (const note of notes) await write(`${root}${id}/${note.key}`, note.value)
     stick(id, undefined)
     const { clock } = rest
     const made: About =
-      owed.begins && clock !== undefined
+      begins && clock !== undefined
         ? { ...rest, clock: { spent: clock.spent, since: timing.now() } }
         : rest
     try {
       return { id, about: made, revision: await write(key, made, revision) }
     } catch (cause) {
       // It was heard. Still owed, it goes out again under the same ids.
-      if (refusedWith(cause, new Set(["app_record_conflict"])))
-        await hushed(id, owed.chat)
+      if (refusedWith(cause, new Set(["app_record_conflict"]))) await hushed(id, chat)
       return { id, about: made, revision }
     }
   }
 
   /**
    * One step on an experiment: keeps what `change` makes of `about` together
-   * with what an agent is to be told of it, does `also`, then tells it. Once
-   * kept, the step is taken: a message that can't be sent now is sent later.
+   * with what an agent is to be told of it, then tells it. Once kept, the step
+   * is taken: a message that can't be sent now is sent later.
    */
   const step = async (
     entry: Entry,
-    to: { readonly chat?: string; readonly text: string; readonly begins?: boolean },
+    to: {
+      readonly chat?: string
+      readonly text: string
+      readonly begins?: boolean
+      readonly records?: Owed["records"]
+    },
     change: (about: About) => About = (about) => about,
-    also: () => Promise<unknown> = async () => undefined,
   ) => {
     if (bytesOf(to.text) > maxMessageBytes) throw new Failed(tooLong)
     const chat = to.chat ?? entry.about.chat
     let kept: Kept = { id: entry.id, about: entry.about, revision: entry.aboutRevision }
     const before = kept.about.owed
-    if (before?.chat !== chat || before.text !== to.text) {
-      const { id, about, revision } = await deliver(kept)
-      const owed: Owed = {
-        chat,
-        text: to.text,
-        send: timing.newId(),
-        execution: timing.newId(),
-        begins: to.begins ?? false,
-      }
-      const made: About = { ...change(about), owed }
-      kept = {
-        id,
-        about: made,
-        revision: await write(`${root}${id}/about`, made, revision),
-      }
+    // The same thing asked again before it was sent goes out once.
+    const same = before?.chat === chat && before.text === to.text
+    if (!same) kept = await deliver(kept)
+    const owed: Owed = {
+      send: same ? before.send : timing.newId(),
+      execution: same ? before.execution : timing.newId(),
+      chat,
+      text: to.text,
+      begins: to.begins ?? false,
+      records: to.records ?? [],
     }
-    await also()
+    const made: About = { ...change(kept.about), owed }
+    const revision = await write(`${root}${entry.id}/about`, made, kept.revision)
+    let sent: { readonly gone?: Failed }
     try {
-      await deliver(kept)
+      sent = await deliver({ id: entry.id, about: made, revision })
     } catch (cause) {
-      if (refusedWith(cause, gone)) throw cause
       stick(entry.id, `The agents have not been told yet. ${failureText(cause)}`)
+      return
     }
+    if (sent.gone !== undefined) throw sent.gone
   }
 
   const start = async (
@@ -455,15 +503,20 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     )
     const read = await inWords(records.read({ key: `${root}${id}/about` }))
     if (read.record === undefined) throw new Failed("This experiment was deleted.")
+    let made = about
+    let at = revision
     try {
-      await send(about.chat, text, about.requests.send, about.requests.execution)
+      await sendOnce(about.chat, text, about.requests, async (requests) => {
+        made = { ...about, requests }
+        at = await write(`${root}${id}/about`, made, at)
+      })
     } catch (cause) {
       // The same ids with other words: the first message did arrive, and only
       // its answer was lost before the settings changed.
       if (!(cause instanceof Failed && cause.code === "submission_conflict")) throw cause
     }
     try {
-      await write(`${root}${id}/about`, { ...about, started: true }, revision)
+      await write(`${root}${id}/about`, { ...made, started: true }, at)
     } catch (cause) {
       // Deleted, or started from another window, since it was read.
       if (!(cause instanceof Failed && cause.code === "app_record_conflict")) throw cause
@@ -507,31 +560,42 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
    * told from another experiment's while no other is under way.
    */
   const halt = async (entry: Entry) => {
-    const all = entries(mirror.shown ?? new Map())
+    let refused: { readonly cause: unknown } | undefined
     const stop = async (chat: string) => {
       try {
         await stopChat(chat)
       } catch (cause) {
-        // A helper's chat that was deleted, or that was never made, runs nothing.
-        if (!refusedWith(cause, gone)) throw cause
+        // A helper's chat that was deleted, or that was never made, runs
+        // nothing. Any other refusal still leaves the rest to be stopped.
+        if (!refusedWith(cause, gone)) refused ??= { cause }
       }
     }
     for (const chat of chatsOf(entry)) await stop(chat)
-    const known = new Set([entry, ...all].flatMap(chatsOf))
-    const others = unclaimed(
-      await inWords(nessa.client.conversation.list()),
-      known,
-      timing.now() - claimedWithin,
-    )
-    const alone = !all.some((each) => each.id !== entry.id && underWay(each))
-    if (alone) for (const chat of others) await stop(chat)
+    let unsure = false
+    /** Stops the helpers nothing names; answers whether one is too new to tell whose it is. */
+    const rest = async () => {
+      const answer = await inWords(nessa.client.conversation.list())
+      const all = entries(mirror.shown ?? new Map())
+      const known = new Set([entry, ...all].flatMap(chatsOf))
+      const others = unclaimed(answer, known, Infinity)
+      const old = unclaimed(answer, known, timing.now() - claimedWithin)
+      const alone = !all.some((each) => each.id !== entry.id && underWay(each))
+      if (alone) for (const chat of old) await stop(chat)
+      unsure = others.length > 0 && !alone
+      return alone && others.length > old.length
+    }
+    if (await rest()) {
+      await new Promise<void>((resolve) => void timing.after(claimedWithin, resolve))
+      if (await rest()) unsure = true
+    }
+    looked = 0
+    if (refused !== undefined) throw refused.cause
     stick(
       entry.id,
-      alone || others.length === 0
-        ? undefined
-        : "A helper that has not said which experiment it is on may still be at work.",
+      unsure
+        ? "A helper that has not said which experiment it is on may still be at work."
+        : undefined,
     )
-    looked = 0
   }
 
   const spent = (entry: Entry) => minutesOf(entry, timing.now()) * 60_000
@@ -604,19 +668,17 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     }
   }
 
-  const under = async (part: string, entry: Entry, value: unknown) => {
-    const base = `${root}${entry.id}/${part}/`
+  /** What the person said, to be kept once it is heard. */
+  const saying = (entry: Entry, to: string, text: string): Owed["records"] => {
+    const base = `${root}${entry.id}/said/`
     const last = Math.max(
       0,
       ...entry.keys.flatMap((key) =>
         key.startsWith(base) ? [Number(key.slice(base.length)) || 0] : [],
       ),
     )
-    await write(`${base}${last + 1}`, value, 0)
+    return [{ key: `said/${last + 1}`, value: { text, at: timing.now(), to } }]
   }
-
-  const heard = (entry: Entry, to: string, text: string) =>
-    under("said", entry, { text, at: timing.now(), to })
 
   return {
     shown: () => shown,
@@ -681,20 +743,21 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
         const [first] = answers
         if (first === undefined) return
         const { chat = entry.about.chat } = first.question
-        await step(entry, { chat, text: answering(answers) }, undefined, async () => {
-          for (const { question, text } of answers)
-            await write(`${root}${entry.id}/answers/${question.number}`, {
-              text,
-              at: timing.now(),
-              asked: question.revision,
-            })
+        await step(entry, {
+          chat,
+          text: answering(answers),
+          records: answers.map(({ question, text }) => ({
+            key: `answers/${question.number}`,
+            value: { text, at: timing.now(), asked: question.revision },
+          })),
         })
       }),
     changePlan: (entry, part, text) =>
       alone(entry, () =>
-        step(entry, { text: changing(entry.id, part, text) }, undefined, () =>
-          heard(entry, entry.about.chat, text),
-        ),
+        step(entry, {
+          text: changing(entry.id, part, text),
+          records: saying(entry, entry.about.chat, text),
+        }),
       ),
     approve: (entry) =>
       alone(entry, () => {
@@ -710,14 +773,13 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
         )
       }),
     tell: (entry, chat, text) =>
-      alone(entry, () =>
-        step(entry, { chat, text }, undefined, () => heard(entry, chat, text)),
-      ),
+      alone(entry, () => step(entry, { chat, text, records: saying(entry, chat, text) })),
     suggest: (entry, text) =>
       alone(entry, () =>
-        step(entry, { text: suggesting(text) }, undefined, () =>
-          heard(entry, entry.about.chat, text),
-        ),
+        step(entry, {
+          text: suggesting(text),
+          records: saying(entry, entry.about.chat, text),
+        }),
       ),
     repair: (entry) =>
       alone(entry, () => step(entry, { text: repairRequest(entry.problems) })),
@@ -759,9 +821,17 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       }
     },
     remove: async (entry) => {
-      if (entry.broken || entry.about.ended === undefined)
-        await alone(entry, () => halt(entry))
-      for (const key of entry.keys) await inWords(records.delete({ key }))
+      await alone(entry, async () => {
+        // Said to be over first, so that no window asks its agents to go on.
+        if (underWay(entry))
+          await keepAbout(entry, {
+            ...entry.about,
+            clock: { spent: spent(entry) },
+            ended: { at: timing.now(), why: "It is being deleted." },
+          })
+        await halt(entry)
+        for (const key of entry.keys) await inWords(records.delete({ key }))
+      })
       void read()
     },
     save: (settings, revision) => write(settingsKey, settings, revision),

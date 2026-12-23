@@ -53,6 +53,18 @@ export function same(one: Chats, other: Chats | undefined): boolean {
   )
 }
 
+/** Whether a chat, as `conversation.read` answers it, has the turn `executionId`. */
+export function hasTurn(answer: unknown, executionId: string): boolean {
+  const view = isObject(answer) && isObject(answer.view) ? answer.view : answer
+  return (
+    isObject(view) &&
+    Array.isArray(view.messages) &&
+    (view.messages as readonly unknown[]).some(
+      (each) => isObject(each) && each.executionId === executionId,
+    )
+  )
+}
+
 /** The turns of a chat, as `conversation.read` answers it, that have not ended. Queued ones go first. */
 export function openTurns(answer: unknown): readonly string[] {
   const view = isObject(answer) && isObject(answer.view) ? answer.view : answer

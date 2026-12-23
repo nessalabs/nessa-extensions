@@ -84,6 +84,8 @@ const owed = z.strictObject({
   execution: text,
   /** Work starts with it, and so does the time. */
   begins: z.boolean(),
+  /** What is written down once it is heard, by its key in the experiment. */
+  records: z.array(z.strictObject({ key: text, value: z.json() })),
 })
 export type Owed = z.output<typeof owed>
 

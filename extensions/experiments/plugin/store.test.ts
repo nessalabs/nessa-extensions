@@ -19,6 +19,8 @@ function nessa(
   const held = new Map<string, { key: string; json: string; revision: number }>()
   const calls: { method: string; params: Record<string, unknown> }[] = []
   const asked = new Map<string, string>()
+  const spent = new Set<string>()
+  const arrived: string[] = []
   let revision = 0
   let deletions = 0
   const answer = async (method: string, given: object = {}): Promise<unknown> => {
@@ -30,8 +32,15 @@ function nessa(
       if ((asked.get(id) ?? said) !== said) throw new Refusal("submission_conflict")
       asked.set(id, said)
     }
+    // As Nessa does: a send that failed once is never sent again under its ids.
+    if (method === "conversation.send" && spent.has(String(params.requestId)))
+      throw new Refusal("submission_unresolved")
     const refused = refuse(method, calls.filter((each) => each.method === method).length)
-    if (refused !== undefined) throw new Refusal(refused)
+    if (refused !== undefined) {
+      if (method === "conversation.send") spent.add(String(params.requestId))
+      throw new Refusal(refused)
+    }
+    if (method === "conversation.send") arrived.push(String(params.text))
     const key = String(params.key)
     if (method === "record.write") {
       if (
@@ -89,7 +98,7 @@ function nessa(
         answer("conversation.send", { conversationId, text, ...ids }),
     },
   }
-  return { host, calls, held }
+  return { host, calls, held, arrived }
 }
 
 function opened(host: Nessa, clock = { now: 1_000_000 }) {
@@ -338,8 +347,11 @@ async function underway(
   }[],
 ) {
   const clock = { now: 1_000_000 }
-  const refused = new Map<string, string>()
-  const fake = nessa((method) => refused.get(method))
+  const refused = new Map<string, string | (() => string | undefined)>()
+  const fake = nessa((method) => {
+    const code = refused.get(method)
+    return typeof code === "function" ? code() : code
+  })
   const { conversation } = fake.host.client
   const host: Nessa = {
     ...fake.host,
@@ -398,9 +410,12 @@ async function underway(
   await say("plan", { ...examples.plan, baseline: examples.baseline })
   await say("document", examples.document)
   await pass(1)
-  const refuse = (method: string, code: string | undefined) =>
-    void (code === undefined ? refused.delete(method) : refused.set(method, code))
-  return { store, now, say, pass, sent, stopped, refuse }
+  const refuse = (
+    method: string,
+    code: string | (() => string | undefined) | undefined,
+  ) => void (code === undefined ? refused.delete(method) : refused.set(method, code))
+  const { arrived } = fake
+  return { store, now, say, pass, sent, stopped, refuse, arrived, later, clock }
 }
 
 describe("an experiment from its goal to its end", () => {
@@ -438,7 +453,7 @@ describe("an experiment from its goal to its end", () => {
   })
 
   it("keeps a step whose message could not be sent, and sends it once later", async () => {
-    const { store, now, sent, pass, refuse } = await underway({ minutes: 3 }, () => [])
+    const { store, now, arrived, pass, refuse } = await underway({ minutes: 3 }, () => [])
     refuse("conversation.send", "unavailable")
     await store.approve(now())
     expect(now().about.step).toBeUndefined()
@@ -449,10 +464,8 @@ describe("an experiment from its goal to its end", () => {
     await pass(1)
     expect(now().about.owed).toBeUndefined()
     expect(store.shown().stuck.size).toBe(0)
-    const ids = sent()
-      .filter((each) => String(each.params.text).includes("approved the plan"))
-      .map((each) => each.params.requestId)
-    expect(new Set(ids).size).toBe(1)
+    await pass(1)
+    expect(arrived.filter((each) => each.includes("approved the plan"))).toHaveLength(1)
     // The time starts when the agents hear of it.
     expect(now().about.clock).toEqual({ spent: 0, since: 1_720_000 })
   })
@@ -483,16 +496,53 @@ describe("an experiment from its goal to its end", () => {
   it("stops again what a message woke after another window paused it", async () => {
     const { store, now, pass, stopped, refuse, say } = await underway({}, () => [])
     await store.approve(now())
-    refuse("conversation.send", "unavailable")
+    refuse("conversation.send", () => {
+      const { owed: _owed, ...about } = now().about
+      void say("about", { ...about, clock: { spent: 0 } })
+      return undefined
+    })
     await store.suggest(now(), "Try less")
-    refuse("conversation.send", undefined)
-    const { owed: _owed, ...about } = now().about
-    const paused = { ...about, clock: { spent: 0 } }
-    const deliver = pass(1)
-    await say("about", paused)
-    await deliver
     await pass(1)
+    expect(now().about.clock?.since).toBeUndefined()
     expect(stopped().length).toBeGreaterThan(0)
+  })
+
+  it("goes on once, as under way, when that was asked, stopped and asked again", async () => {
+    const { store, now, arrived, refuse } = await underway({}, () => [])
+    await store.approve(now())
+    await store.end(now(), "Enough")
+    refuse("conversation.send", "unavailable")
+    await store.resume(now())
+    await store.end(now(), "Enough")
+    refuse("conversation.send", undefined)
+    await store.resume(now())
+    expect(now().about.ended).toBeUndefined()
+    expect(arrived.filter((each) => each.startsWith("Go on"))).toHaveLength(1)
+  })
+
+  it("keeps an answer once it is heard, also when that failed at first", async () => {
+    const { store, now, say, pass, refuse, arrived } = await underway({}, () => [])
+    await say("questions/1", examples.question)
+    await pass(1)
+    let writes = 0
+    refuse("record.write", () => ((writes += 1) === 2 ? "unavailable" : undefined))
+    await store.answer(
+      now(),
+      now().questions.map((question) => ({ question, text: "Both" })),
+    )
+    expect(now().answers.size).toBe(0)
+    refuse("record.write", undefined)
+    await pass(1)
+    expect([...now().answers]).toEqual([[1, "Both"]])
+    expect(arrived.filter((each) => each.startsWith("You asked"))).toHaveLength(2)
+    expect(now().about.owed).toBeUndefined()
+  })
+
+  it("is over when the chat it should go on in was deleted", async () => {
+    const { store, now, refuse } = await underway({}, () => [])
+    refuse("conversation.send", "conversation_deleted")
+    await expect(store.approve(now())).rejects.toThrow(/deleted/)
+    expect(now().about.ended?.why).toContain("deleted")
   })
 
   it("tells the lead of new limits while it works, and only then", async () => {
@@ -583,6 +633,61 @@ describe("an experiment from its goal to its end", () => {
     await store.pause(now())
     expect(stopped()).toContain("silent now")
     expect(stopped()).not.toContain("resting now")
+  })
+
+  it("stops the others when one chat was deleted or could not be stopped", async () => {
+    const { store, now, say, pass, stopped, refuse } = await underway({}, () => [])
+    await store.approve(now())
+    await say("agents/wren", { ...examples.agent, chat: "helper" })
+    await pass(1)
+    let reads = 0
+    refuse("conversation.read", () =>
+      (reads += 1) === 1 ? "conversation_deleted" : undefined,
+    )
+    await store.pause(now())
+    expect(stopped()).toEqual(["helper next", "helper now"])
+    await store.resume(now())
+    reads = 0
+    refuse("conversation.read", () => ((reads += 1) === 1 ? "unavailable" : undefined))
+    await expect(store.pause(now())).rejects.toBeInstanceOf(Failed)
+    expect(stopped()).toHaveLength(4)
+  })
+
+  it("waits for a helper made just before the stop", async () => {
+    const clock = { now: 0 }
+    const {
+      store,
+      now,
+      stopped,
+      later,
+      clock: time,
+    } = await underway({}, () => [
+      { conversationId: "young", running: true, createdAtMs: clock.now },
+    ])
+    await store.approve(now())
+    clock.now = time.now - 2_000
+    const paused = store.pause(now())
+    await quiet()
+    expect(stopped()).not.toContain("young now")
+    time.now += 5_000
+    later.find((each) => each.ms === 5_000)?.run()
+    await paused
+    expect(stopped()).toContain("young now")
+  })
+
+  it("asks nobody to go on while it is being deleted", async () => {
+    const { store, now, say, pass, refuse, arrived } = await underway({}, () => [])
+    await store.approve(now())
+    await say("runs/1", examples.run)
+    await pass(1)
+    const told = arrived.length
+    refuse("record.delete", "unavailable")
+    await expect(store.remove(now())).rejects.toBeInstanceOf(Failed)
+    await pass(1)
+    await pass(1)
+    expect(arrived).toHaveLength(told)
+    refuse("record.delete", undefined)
+    await store.remove(now())
   })
 
   it("stops its agents when an agent wrote over it and it is deleted", async () => {

@@ -69,6 +69,7 @@ const said: Readonly<Record<string, string>> = {
   too_many_requests: "Nessa is busy. Try again.",
   not_found: "The agent's chat was deleted.",
   conversation_not_found: "The agent's chat was deleted.",
+  conversation_deleted: "The agent's chat was deleted.",
   app_records_full: "There is no room for more. Delete an experiment you no longer need.",
   app_record_conflict: "This was changed in another window. Go back and open it again.",
   app_limit_reached: "Too many experiments are running. Try again when one ends.",
