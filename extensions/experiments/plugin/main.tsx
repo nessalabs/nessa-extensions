@@ -15,10 +15,10 @@ const after = (ms: number, run: () => void) => {
 const root = document.getElementById("root")
 if (root !== null) {
   followTheme(window, window.parent)
+  const clock = { now: () => Date.now(), after }
   const store = experimentStore(connect(window, window.parent), {
-    now: () => Date.now(),
-    after,
+    ...clock,
     newId: () => crypto.randomUUID(),
   })
-  createRoot(root).render(<PluginApp store={store} schedule={{ after }} />)
+  createRoot(root).render(<PluginApp store={store} clock={clock} />)
 }
