@@ -1525,15 +1525,6 @@ p {
   height: 15px;
   color: var(--call);
 }
-.pill s {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 7px;
-  border-radius: 50%;
-  background: var(--call);
-  vertical-align: middle;
-}
 .id {
   align-items: flex-start;
   gap: 16px;
@@ -3265,22 +3256,21 @@ svg.chat {
 .tile.done {
   min-height: 248px;
 }
+.tile .sheet {
+  height: 196px;
+}
 .tile.done .sheet {
+  height: 146px;
   min-height: 0;
-  gap: 8px;
+  gap: 6px;
   padding: 14px 14px 12px;
 }
 .tile.done .t {
   font-size: 15px;
 }
 .tile.done .big {
-  font-size: 28px;
-}
-.result {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0 10px;
+  align-self: end;
+  font-size: 30px;
 }
 .badge {
   position: absolute;
@@ -3329,13 +3319,16 @@ svg.chat {
   .row > :nth-child(5) {
     display: none;
   }
-  .shelves.slim .find {
-    flex: 1 0 100%;
+  .shelves .find {
+    flex: 1 1 calc(100% - 100px);
   }
-  .shelves.slim .choose {
+  .shelves .choose {
+    order: 1;
+  }
+  .shelves .choose {
     flex: 1;
   }
-  .shelves.slim .choose select {
+  .shelves .choose select {
     width: 100%;
     max-width: none;
     padding-right: 28px;
