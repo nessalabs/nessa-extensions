@@ -184,6 +184,15 @@ describe("the Experiments plugin", () => {
     expect(store.plan).toHaveBeenCalledOnce()
   })
 
+  it("is finished only once its agents were stopped", () => {
+    const ended = { at: now, why: "Enough", open: true }
+    show(storeOf({ about: { ...about, clock: { spent: 0 }, ended }, plan }))
+    open()
+    expect(screen.getByText(/^Stopping/)).toBeTruthy()
+    expect(screen.queryByText(/^Finished/)).toBeNull()
+    expect(screen.getByRole("button", { name: "Go on" })).toHaveProperty("disabled", true)
+  })
+
   it("shows its machine, and stops one that nobody works on when asked", async () => {
     const machine = {
       cloud: "boat",

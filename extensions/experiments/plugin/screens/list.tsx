@@ -48,7 +48,7 @@ export function standing(experiment: Experiment): string {
     case "still":
       return "Came to rest"
     case "done":
-      return "Finished"
+      return entry.about.ended?.open === true ? "Stopping" : "Finished"
     case "running": {
       const busy = members.filter((each) => each.status.tone === "on").length
       return busy === 0 ? "Planning" : `${busy} at work`

@@ -55,6 +55,10 @@ export const machine = z.strictObject({
   from: instant,
   /** When it stops by itself. */
   until: instant,
+  /** Whether nobody heard yet that it is there. */
+  unanswered: z.literal(true).exactOptional(),
+  /** When it was decided to give it back. Nothing is done on it from then on. */
+  dropped: instant.exactOptional(),
   /** When it was given back. Until this is known, it may still run. */
   stopped: instant.exactOptional(),
   /** What the ones before it cost, in dollars. */
@@ -305,9 +309,12 @@ export function suggested(
 export const isOwed = (held: Machine | undefined): held is Machine =>
   held !== undefined && held.stopped === undefined
 
-/** Whether work can be done on it: it was not given back, and has time left. */
+/** Whether work can be done on it: it is known to be there, nobody gives it back, and it has time left. */
 export const isLive = (held: Machine | undefined, now: number): held is Machine =>
-  held !== undefined && held.stopped === undefined && now < held.until
+  isOwed(held) &&
+  held.unanswered === undefined &&
+  held.dropped === undefined &&
+  now < held.until
 
 /** The name of an experiment's machine. Nothing else goes by a name like it. */
 export const groupOf = (id: string, number: number) => `xp-${id}-${number}`

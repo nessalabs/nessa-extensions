@@ -7,7 +7,7 @@
  * than the plan's `noise`, or than the run's own interval when that is wider.
  */
 import { formatSize, formatValue, type Metric } from "../model/index.ts"
-import { costSoFar, isLive, type Machine } from "./machines.ts"
+import { costSoFar, isLive, isOwed, type Machine } from "./machines.ts"
 import {
   limitsOf,
   unanswered,
@@ -111,6 +111,8 @@ export interface Rented {
   readonly live: boolean
   /** Its time was up before it was given back. */
   readonly over: boolean
+  /** Nobody heard yet that it stopped. */
+  readonly owed: boolean
   /** An estimate, in dollars. */
   readonly cost: number | undefined
 }
@@ -612,9 +614,14 @@ function rentedOf(held: Machine | undefined, now: number): Rented | undefined {
         held,
         live: isLive(held, now),
         over: held.stopped === undefined && now >= held.until,
+        owed: isOwed(held),
         cost: costSoFar(held, now),
       }
 }
+
+/** Why nothing more may be spent, when the money is used up. */
+export const moneyHit = (experiment: Experiment): string | undefined =>
+  experiment.stops.find((stop) => stop.id === "money" && stop.share >= 1)?.why
 
 /** Why it ends now, when a limit is used up, or the time of its machine is. */
 export function limitHit(experiment: Experiment): string | undefined {

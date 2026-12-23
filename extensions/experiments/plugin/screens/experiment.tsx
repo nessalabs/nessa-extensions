@@ -234,7 +234,7 @@ export function ExperimentScreen({
               <button
                 type="button"
                 className="quiet"
-                disabled={resume.pending}
+                disabled={resume.pending || about.ended?.open === true}
                 onClick={goOn}
               >
                 <Icon name="play" />
