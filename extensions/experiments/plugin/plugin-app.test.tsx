@@ -87,6 +87,35 @@ describe("the Experiments plugin", () => {
     expect(screen.getByRole("heading", { name: "Experiments" })).toBeTruthy()
   })
 
+  it("finds and filters experiments, and keeps that while one is open", () => {
+    show(storeOf({ about }))
+    const find = () => screen.getByRole<HTMLInputElement>("searchbox")
+    fireEvent.change(find(), { target: { value: "pass" } })
+    open()
+    press("Experiments")
+    expect(find().value).toBe("pass")
+    fireEvent.change(find(), { target: { value: "nothing like it" } })
+    expect(screen.queryByRole("button", { name: /Raise the pass rate/ })).toBeNull()
+    press("Show all")
+    expect(screen.getByRole("button", { name: /Raise the pass rate/ })).toBeTruthy()
+  })
+
+  it("shows cards or a list, and keeps the choice with the settings", async () => {
+    const store = storeOf({ about })
+    store.save.mockRejectedValueOnce(new Failed("Nessa is busy."))
+    show(store)
+    await pressed("List")
+    expect(
+      screen.getByRole("button", { name: "List" }).getAttribute("aria-pressed"),
+    ).toBe("true")
+    await pressed("Grid")
+    expect(store.save.mock.calls.map(([settings]) => settings.layout)).toEqual([
+      "list",
+      "grid",
+    ])
+    expect(store.save.mock.lastCall?.[0]).toMatchObject({ runs: 20, instructions: "" })
+  })
+
   it("compares the runs a person picks", () => {
     show(storeOf({ about, plan, "runs/1": examples.run, "runs/2": worse }))
     open()
