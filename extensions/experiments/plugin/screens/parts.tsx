@@ -137,12 +137,23 @@ export const verdictWords: Readonly<Record<Verdict, readonly [string, IconName]>
   stopped: ["Stopped", "stop"],
 }
 
-export function VerdictMark({ verdict }: { readonly verdict: Verdict }) {
+export function VerdictMark({
+  verdict,
+  progress,
+}: {
+  readonly verdict: Verdict
+  /** How far it is, from 0 to 1, for one that runs. */
+  readonly progress?: number | undefined
+}) {
   const [word, icon] = verdictWords[verdict]
   return (
     <span className={`verd ${verdict}`}>
       <Icon name={icon} />
-      <span className="lbl">{word}</span>
+      <span className="lbl">
+        {verdict === "running" && progress !== undefined
+          ? `${Math.round(progress * 100)}% done`
+          : word}
+      </span>
     </span>
   )
 }
@@ -436,7 +447,7 @@ export function Confirm({
       <div className="end">
         <button
           type="button"
-          className="btn main"
+          className="btn danger"
           disabled={act.pending}
           onClick={() => void act.run()}
         >

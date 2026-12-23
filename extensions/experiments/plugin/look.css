@@ -995,7 +995,7 @@ svg.i {
 /* Approaches */
 .apps {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
   gap: 16px;
 }
 .app h2 {
@@ -1597,6 +1597,10 @@ p {
 }
 .edge {
   margin: -4px -10px -4px 0;
+  white-space: nowrap;
+}
+.quiet.start {
+  margin-left: -10px;
 }
 .cardhead {
   flex-wrap: wrap;
@@ -1793,6 +1797,9 @@ summary:hover {
   gap: 14px;
   align-items: baseline;
 }
+.tried .res b:empty {
+  display: none;
+}
 .tried .res .verd {
   align-self: center;
 }
@@ -1851,6 +1858,14 @@ button.coltitle:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.cols.tight {
+  grid-template-columns: minmax(0, 1fr) repeat(var(--n), minmax(72px, 140px));
+}
+.cols.tight .k {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .cols.tight > * {
   padding: 9px 0;
 }
@@ -1876,7 +1891,7 @@ button:disabled.quiet {
   padding-inline: 8px;
 }
 .opened {
-  padding: 4px 20px 18px 62px;
+  padding: 4px 20px 18px 68px;
   display: grid;
   gap: 14px;
   animation: in 0.2s var(--ease);
@@ -2013,6 +2028,14 @@ button:disabled.quiet {
   font-size: 13px;
   color: var(--ink2);
   line-height: 1.4;
+}
+.kinds button[aria-pressed="true"] {
+  background: var(--soft2);
+  box-shadow: inset 0 0 0 1.5px var(--fg);
+}
+.kinds button:disabled {
+  opacity: 0.5;
+  pointer-events: none;
 }
 .kinds button:hover {
   background: var(--soft2);
@@ -2378,7 +2401,8 @@ td .verd {
 .heard b {
   font-weight: 500;
 }
-.head .acts {
+.head .acts:has(> .quiet:last-child),
+.crumb .acts:has(> .quiet:last-child) {
   margin-right: -10px;
 }
 .pill b {
@@ -2593,9 +2617,14 @@ svg.chat {
 }
 .confirm {
   outline: 0;
+  margin-bottom: 16px;
 }
 .confirm p {
   max-width: 62ch;
+}
+.btn.danger {
+  background: var(--bad);
+  color: var(--bg);
 }
 .confirm .end {
   margin-top: 16px;
@@ -2605,6 +2634,9 @@ svg.chat {
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
+}
+.runson .choose select {
+  height: 40px;
 }
 .runson .field {
   width: 150px;
@@ -2748,6 +2780,9 @@ svg.chat {
   grid-template-columns: repeat(2, auto);
   justify-content: start;
   gap: 32px;
+}
+.app .nums b {
+  white-space: nowrap;
 }
 .marks i.stopped {
   background: none;
@@ -3095,7 +3130,7 @@ svg.chat {
     grid-template-columns: minmax(0, 1fr) auto;
   }
   .cols.tight {
-    grid-template-columns: minmax(0, 1fr) repeat(var(--n), 72px);
+    grid-template-columns: minmax(0, 1fr) repeat(var(--n), 64px);
   }
   .cols.tight .k {
     grid-column: auto;
@@ -3136,6 +3171,13 @@ svg.chat {
 @media (max-width: 420px) {
   .head:has(> .acts > .btn.main) {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .head > .acts:has(> .btn.main) {
+    margin-left: 0;
+    flex-direction: row-reverse;
+  }
+  .head > .acts > .btn.main {
+    flex: 1;
   }
 }
 .tile .big {

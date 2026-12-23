@@ -76,11 +76,7 @@ function columnsOf(
       right: true,
       by: (run) => run.score ?? -Infinity,
       cell: (run) =>
-        run.score === undefined || metric === undefined
-          ? run.progress === undefined
-            ? ""
-            : `${Math.round(run.progress * 100)}%`
-          : written(metric, run.score),
+        run.score === undefined || metric === undefined ? "" : written(metric, run.score),
     },
     change: {
       id: "change",
@@ -100,7 +96,7 @@ function columnsOf(
       id: "verdict",
       name: "Result",
       by: (run) => run.verdict,
-      cell: (run) => <VerdictMark verdict={run.verdict} />,
+      cell: (run) => <VerdictMark verdict={run.verdict} progress={run.progress} />,
     },
     agent: {
       id: "agent",

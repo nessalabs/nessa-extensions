@@ -197,9 +197,9 @@ export function NewScreen({
             key={kind.name}
             type="button"
             aria-pressed={goal === kind.goal}
+            // What a person wrote themselves is never written over.
+            disabled={goal.trim() !== "" && !kinds.some((each) => each.goal === goal)}
             onClick={() => {
-              // What a person wrote themselves is never written over.
-              if (goal.trim() !== "" && !kinds.some((each) => each.goal === goal)) return
               setGoal(kind.goal)
               setKeep(kind.keep)
             }}
@@ -675,10 +675,8 @@ export function SetupScreen({
       )}
       {at > 1 ? (
         <Fold label="Agents" onChange={() => void step2.run()}>
-          The lead
-          {(about.helpers ?? []).length === 0
-            ? ", alone"
-            : ` and ${listOf((about.helpers ?? []).map((each) => each.name))}`}
+          {listOf(["The lead", ...(about.helpers ?? []).map((each) => each.name)])}
+          {(about.helpers ?? []).length === 0 && ", alone"}
         </Fold>
       ) : null}
       {at > 2 ? (

@@ -504,7 +504,7 @@ export function CompareScreen({
             {runs.map((run) => (
               <span key={keyOf(run)} className="num sub">
                 {run === undefined
-                  ? ""
+                  ? "–"
                   : [
                       duration(run.minutes),
                       ...(run.money === undefined ? [] : [dollars(run.money)]),
@@ -542,7 +542,7 @@ export function CompareScreen({
                 </b>
               ))}
               {differ.slice(0, 12).map((each) => [
-                <span key={each.n} className="k">
+                <span key={each.n} className="k" title={each.title}>
                   {each.title}
                 </span>,
                 ...chains.map((chain, index) => (

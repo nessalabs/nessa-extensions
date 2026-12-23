@@ -225,10 +225,8 @@ export function AgentsTab({
         <span>
           <span className="t">
             <b>{lead.name}</b>
+            <span className="sub">picks who tries what, and decides what is kept</span>
             <Status member={lead} />
-            <span className="sub">
-              leads: picks who tries what, and decides what is kept
-            </span>
           </span>
           <span className="line">{said?.text ?? lead.status.line}</span>
           {said === undefined ? null : (
@@ -401,7 +399,7 @@ export function AgentScreen({
             ))}
           </ul>
           {past.length > shown.length ? (
-            <button type="button" className="quiet" onClick={() => setAll(true)}>
+            <button type="button" className="quiet start" onClick={() => setAll(true)}>
               Show {counted(Math.min(100, past.length) - shown.length, "earlier run")}
             </button>
           ) : null}

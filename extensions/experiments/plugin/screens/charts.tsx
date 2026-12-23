@@ -1110,15 +1110,6 @@ export function LaneMap({
                 r="4"
                 fill={`var(--c${each.hue})`}
               />
-              <text
-                x="28"
-                y={index * lane + (narrow ? 18 : lane / 2 + 4.5)}
-                style={{ fill: "var(--fg)" }}
-              >
-                {!narrow && each.name.length > 22
-                  ? `${each.name.slice(0, 21)}…`
-                  : each.name}
-              </text>
             </g>
           ))}
           <path
@@ -1128,6 +1119,25 @@ export function LaneMap({
             opacity=".45"
             strokeWidth="1.75"
           />
+          {/* Over the line, with room around them. */}
+          {approaches.map((each, index) => (
+            <text
+              key={each.id}
+              x="28"
+              y={index * lane + (narrow ? 18 : lane / 2 + 4.5)}
+              style={{
+                fill: "var(--fg)",
+                stroke: "var(--soft)",
+                strokeWidth: 5,
+                strokeLinejoin: "round",
+                paintOrder: "stroke",
+              }}
+            >
+              {!narrow && each.name.length > 22
+                ? `${each.name.slice(0, 21)}…`
+                : each.name}
+            </text>
+          ))}
           {runs.map((run) => {
             const ink = `var(--c${run.approach?.hue ?? 1})`
             const at = { cx: x(run), cy: y(run) }
