@@ -4,7 +4,7 @@
   "packageVersion": "0.3.0",
   "entrypoint": "index.html",
   "icon": null,
-  "requestedCapabilities": ["records", "list", "read", "create", "send", "stop", "tabs"],
+  "requestedCapabilities": ["records.change", "chats.change", "workspace.change"],
   "views": [
     {
       "id": "home",
