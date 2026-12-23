@@ -1,6 +1,7 @@
 /** One experiment under way or ended: its head, its tabs, and what opens over them. */
 import { useState } from "react"
 
+import { placeWords } from "../machines.ts"
 import type { RecordProblem } from "../notebook.ts"
 import type { Answer, Store } from "../store.ts"
 import { short, type Experiment } from "../view.ts"
@@ -128,10 +129,13 @@ export function ExperimentScreen({
   const { entry, state, questions, members, runs, limits } = experiment
   const { about } = entry
   const [table, setTable] = useState(firstTable)
-  const [asking, setAsking] = useState<"end" | "remove" | undefined>()
+  const [asking, setAsking] = useState<"end" | "remove" | "rent" | undefined>()
   const chat = useAction(() => store.openChat(about.chat))
   const pause = useAction(() => store.pause(entry))
   const resume = useAction(() => store.resume(entry))
+  /** Going on needs a new machine, which costs money: that is asked first. */
+  const rents = about.place !== undefined && experiment.machine?.live !== true
+  const goOn = () => (rents ? setAsking("rent") : void resume.run())
   const answer = (answers: readonly Answer[]) => store.answer(entry, answers)
 
   if (inside.at === "run") {
@@ -231,10 +235,10 @@ export function ExperimentScreen({
                 type="button"
                 className="quiet"
                 disabled={resume.pending}
-                onClick={() => void resume.run()}
+                onClick={goOn}
               >
                 <Icon name="play" />
-                Go on
+                {resume.pending && rents ? "Renting…" : "Go on"}
               </button>
             ) : (
               <button type="button" className="quiet" onClick={() => setAsking("end")}>
@@ -292,6 +296,24 @@ export function ExperimentScreen({
           >
             Its agents stop now. A run that is under way has no score, and what was kept
             stays kept. You can go on later.
+            {experiment.machine?.live === true
+              ? " Its machine is given back, and what is only on it is erased."
+              : ""}
+          </Confirm>
+        ) : null}
+        {asking === "rent" && about.place !== undefined ? (
+          <Confirm
+            title="Rent a machine again?"
+            yes="Rent it and go on"
+            no="Not now"
+            loses={false}
+            onYes={async () => {
+              await store.resume(entry)
+              setAsking(undefined)
+            }}
+            onNo={() => setAsking(undefined)}
+          >
+            {placeWords(about.place)} It starts empty.
           </Confirm>
         ) : null}
         {questions.length === 0 || over ? null : (
@@ -301,7 +323,10 @@ export function ExperimentScreen({
             onAnswer={answer}
           />
         )}
-        <Halted experiment={experiment} onResume={() => store.resume(entry)} />
+        <Halted
+          experiment={experiment}
+          onResume={rents ? async () => setAsking("rent") : () => store.resume(entry)}
+        />
       </div>
       {state === "broken" ? null : tab === "agents" ? (
         <AgentsTab experiment={experiment} now={now} go={go} />
@@ -328,6 +353,8 @@ export function ExperimentScreen({
           experiment={experiment}
           now={now}
           go={go}
+          machineState={store.shown().machines.get(entry.id)}
+          onGiveBack={() => store.giveBack(entry)}
           onSuggest={(text) => store.suggest(entry, text)}
           onLimit={(next) => store.limit(entry, next)}
         />

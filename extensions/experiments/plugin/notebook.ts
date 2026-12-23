@@ -6,6 +6,7 @@
  *   experiments/<id>/questions/<n>  an agent: what it needs to know
  *   experiments/<id>/answers/<n>    the page: the person's answer, by the question's number
  *   experiments/<id>/document       the main agent: the plan a person reads and approves
+ *   experiments/<id>/place          the main agent: where it suggests the work runs, and why
  *   experiments/<id>/plan           the main agent: the metric, its start, its goal, its limits
  *   experiments/<id>/agents/<id>    who is working, and on what
  *   experiments/<id>/runs/<n>       one change that was tried, numbered by its key
@@ -23,6 +24,7 @@ import { z } from "zod/v4"
 import { limit, metric as metricShape } from "../model/definition.ts"
 import { changedFile, measures, progress, refuseProto } from "../model/experiment.ts"
 import { count, id, instant, number, text, tone, value } from "../model/values.ts"
+import { machine, place, suggestion, type Suggestion } from "./machines.ts"
 import type { HeldRecord, Records } from "./records.ts"
 
 export const root = "experiments/"
@@ -105,6 +107,9 @@ export const about = z.strictObject({
   model: text.exactOptional(),
   helpers: z.array(helper).max(8).exactOptional(),
   limits: limits.exactOptional(),
+  /** The machine to rent for it once the plan is approved. This computer when absent. */
+  place: place.exactOptional(),
+  machine: machine.exactOptional(),
   /** The number of runs, as an experiment made before `limits` says it. */
   runs: number.int().min(1).exactOptional(),
   /** Whether its agent has been given the experiment. */
@@ -283,6 +288,7 @@ export interface Entry {
   readonly document: Document | undefined
   readonly documentRevision: number
   readonly plan: Plan | undefined
+  readonly suggested: Suggestion | undefined
   readonly runs: ReadonlyMap<number, WrittenRun>
   readonly agents: ReadonlyMap<string, WrittenAgent>
   /** The chats its records were written from. */
@@ -401,6 +407,7 @@ const nothing = {
   document: undefined,
   documentRevision: 0,
   plan: undefined,
+  suggested: undefined,
   runs: new Map(),
   agents: new Map(),
   writers: [],
@@ -537,6 +544,7 @@ function entryOf(name: string, held: readonly HeldRecord[]): Entry | undefined {
     document: read(page, document),
     documentRevision: page?.revision ?? 0,
     plan: read(only("plan"), plan),
+    suggested: read(only("place"), suggestion),
     runs,
     agents,
     writers,

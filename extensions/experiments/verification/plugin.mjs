@@ -3,7 +3,7 @@
  *
  * Node 24, after pnpm build. Drives the built plugin page in a frame sandboxed as Nessa's is: settings, an experiment from its
  * goal to a run it kept, with a question answered and the plan approved on the
- * way, a record repaired, a piece drawn in its own frame, stopping, and
+ * way, a machine rented and given back, a record repaired, a piece drawn in its own frame, stopping, and
  * deleting it. The host here answers from memory and plays the agent, and
  * the page is given a stand-in for Nessa's client; neither is Nessa's rules. Both
  * engines run unless one is named, and a missing one fails the run.
@@ -49,6 +49,14 @@ function client() {
     },
     open: (what) => ask("nessa/open", what),
     client: {
+      compute: {
+        accounts: () => call("compute.accounts")({}),
+        prices: () => call("compute.prices")({}),
+        offers: call("compute.offers"),
+        group: call("compute.group"),
+        start: call("compute.start"),
+        stop: call("compute.stop"),
+      },
       appRecords: {
         list: call("record.list"),
         read: call("record.read"),
@@ -84,12 +92,18 @@ function host({ html, examples, client }) {
     const at = about.key.slice(0, -"about".length)
     const says = (part, value) => write(`${at}${part}`, value, chat)
     turns.set(chat, true)
-    if (text.startsWith("You lead an experiment")) says("questions/1", examples.question)
+    if (text.startsWith("You lead an experiment")) {
+      says("questions/1", examples.question)
+      says("place", examples.place)
+    }
     if (text.includes("Write the plan now")) {
       says("plan", examples.plan)
       says("document", examples.document)
     }
     if (text.startsWith("The person approved")) {
+      const [machine] = machines
+      if (machine === undefined || !text.includes(`group "${machine}"`))
+        throw new Error("The lead was not told of its machine.")
       const saw = { answer: "It is on its way." }
       says("plan", { ...examples.plan, baseline: { ...examples.baseline, saw } })
       says("agents/wren", examples.agent)
@@ -105,7 +119,35 @@ function host({ html, examples, client }) {
     }
     turns.set(chat, false)
   }
+  /** The machines that run, by the name of their group. */
+  const machines = new Set()
+  window.machines = machines
+  const running = { ready: true, machines: [{ state: "running" }] }
   const answers = {
+    "compute.accounts": () => ({
+      accounts: [{ cloud: "boat", connected: true, endsMachinesItself: true }],
+    }),
+    "compute.prices": () => ({
+      checkedOn: "2026-01-05",
+      prices: [
+        { cloud: "boat", shape: "default", gpus: 0, cpus: 4, microsPerHour: 50_000 },
+      ],
+    }),
+    "compute.offers": () => ({
+      offers: [{ shape: "default", gpus: 0, centsPerHour: 5 }],
+    }),
+    "compute.group": ({ group }) => {
+      if (!machines.has(group)) throw new Error("compute_not_found")
+      return running
+    },
+    "compute.start": ({ group }) => {
+      machines.add(group)
+      return running
+    },
+    "compute.stop": ({ group }) => {
+      if (!machines.delete(group)) throw new Error("compute_not_found")
+      return {}
+    },
     "record.list": ({ after }) => {
       const restarted = after !== undefined && after.deletions !== deletions
       const from = after === undefined || restarted ? 0 : after.revision
@@ -238,8 +280,13 @@ try {
     await app.getByRole("heading", { name: "Who works on it?" }).waitFor()
     await press("Continue")
     await app.getByRole("switch", { name: "Number of runs" }).waitFor()
+    const boat = app.getByRole("radio", { name: /Boat/, checked: true })
+    await boat.getByText("Suggested").waitFor()
+    await app.getByText("$0.30*").waitFor()
     await press("Write the plan")
     await app.getByText(examples.document.parts[0].text).waitFor()
+    if (await window.evaluate(() => globalThis.machines.size))
+      throw new Error("A machine was rented before the plan was approved.")
     await press("Approve and start")
 
     await app.getByText(examples.note.text).waitFor()
@@ -267,6 +314,8 @@ try {
     await app.getByText(/^Finished/).waitFor()
     if (await window.evaluate(() => [...globalThis.turns.values()].some(Boolean)))
       throw new Error("An agent still works after the stop.")
+    if (await window.evaluate(() => globalThis.machines.size))
+      throw new Error("Its machine still runs after the stop.")
     await press("Delete experiment")
     await press("Delete")
     await app.getByText("Find out what works").waitFor()

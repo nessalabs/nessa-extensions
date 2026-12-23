@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { examples } from "./brief.ts"
 import { followTheme } from "./theme.ts"
+import { noRentals } from "./machines.ts"
 import { root, type About } from "./notebook.ts"
 import { PluginApp } from "./plugin-app.tsx"
 import { Failed, type Shown, type Store } from "./store.ts"
@@ -20,6 +21,13 @@ const about: About = {
   started: true,
   clock: { spent: 0, since: Date.parse("2026-01-05T09:30:00Z") },
 }
+const shape = {
+  gpu: undefined,
+  gpus: 0,
+  cpus: undefined,
+  memoryGib: undefined,
+  room: true,
+} as const
 const plan = { ...examples.plan, baseline: examples.baseline }
 const worse = { ...examples.run, outcome: "rejected", score: 60, summary: "Longer rules" }
 
@@ -33,6 +41,7 @@ function storeOf(parts: Readonly<Record<string, unknown>>, trouble?: string) {
     ),
     chats: new Map([["chat-1", { running: true, waiting: false }]]),
     trouble,
+    machines: new Map(),
     stuck: new Map<string, string>(),
   }
   const nothing = async () => undefined
@@ -44,6 +53,8 @@ function storeOf(parts: Readonly<Record<string, unknown>>, trouble?: string) {
     start: vi.fn<Store["start"]>(nothing),
     choose: vi.fn<Store["choose"]>(nothing),
     back: vi.fn<Store["back"]>(nothing),
+    rentals: vi.fn<Store["rentals"]>(async () => noRentals),
+    giveBack: vi.fn<Store["giveBack"]>(nothing),
     plan: vi.fn<Store["plan"]>(nothing),
     answer: vi.fn<Store["answer"]>(nothing),
     changePlan: vi.fn<Store["changePlan"]>(nothing),
@@ -126,6 +137,87 @@ describe("the Experiments plugin", () => {
     press("Compare")
     expect(screen.getByRole("heading", { name: "Run 1 and Run 2" })).toBeTruthy()
     expect(screen.getByText(/Run 1 is better than run 2/)).toBeTruthy()
+  })
+
+  it("takes the place the lead suggests, or another one, with its cost", async () => {
+    const place = { where: "boat", size: "default", hours: 10, why: "It is long." }
+    const store = storeOf({ about: { ...about, step: "limits" }, place })
+    store.rentals.mockResolvedValue({
+      allowed: true,
+      connected: new Set(["boat"]),
+      endsItself: new Set(["boat", "modal"]),
+      checkedOn: "2026-12-23",
+      shapes: [
+        { ...shape, cloud: "boat", shape: "default", cpus: 4, rate: 0.05 },
+        { ...shape, cloud: "modal", shape: "A10x1", gpu: "A10", gpus: 1, rate: 1.1 },
+      ],
+    })
+    show(store)
+    await pressed(/Raise the pass rate/)
+    const boat = screen.getByRole("radio", { name: /Boat/ })
+    expect(boat.getAttribute("aria-checked")).toBe("true")
+    expect(boat.textContent).toContain("Suggested")
+    expect(screen.getByText("$0.50*")).toBeTruthy()
+    expect(screen.getByText(/checked December 23, 2026/)).toBeTruthy()
+    const write = () =>
+      screen.getByRole<HTMLButtonElement>("button", { name: "Write the plan" })
+    fireEvent.click(screen.getByRole("radio", { name: /A GPU/ }))
+    expect(screen.getByText(/Connect Modal first/)).toBeTruthy()
+    expect(write().disabled).toBe(true)
+    fireEvent.click(boat)
+    fireEvent.change(screen.getByRole("textbox", { name: /Hours/ }), {
+      target: { value: "3" },
+    })
+    await pressed("Write the plan")
+    expect(store.plan.mock.calls[0]?.[2]).toMatchObject({ cloud: "boat", hours: 3 })
+    fireEvent.click(screen.getByRole("radio", { name: /This computer/ }))
+    await pressed("Write the plan")
+    expect(store.plan.mock.calls[1]?.[2]).toBeUndefined()
+  })
+
+  it("runs on this computer, and says how to allow more, when it may not rent", async () => {
+    const store = storeOf({ about: { ...about, step: "limits" } })
+    show(store)
+    await pressed(/Raise the pass rate/)
+    expect(screen.getByText(/Rent machines with your money/)).toBeTruthy()
+    await pressed("Write the plan")
+    expect(store.plan).toHaveBeenCalledOnce()
+  })
+
+  it("shows its machine, and stops one that nobody works on when asked", async () => {
+    const machine = {
+      cloud: "boat",
+      group: "g",
+      what: "4 CPUs",
+      rate: 0.5,
+      number: 1,
+      from: now - 3_600_000,
+      until: now + 3_600_000,
+    }
+    const store = storeOf({ about: { ...about, clock: { spent: 0 }, machine }, plan })
+    show(store)
+    open()
+    expect(screen.getByText("Boat, 4 CPUs")).toBeTruthy()
+    expect(screen.getAllByText("$0.50*").length).toBeGreaterThan(0)
+    press("Stop the machine")
+    await pressed("Stop it")
+    expect(store.giveBack).toHaveBeenCalledOnce()
+  })
+
+  it("asks before it rents another machine to go on", async () => {
+    const place = { cloud: "boat", shape: "default", what: "4 CPUs", hours: 4, rate: 0.5 }
+    const ended = { at: now, why: "Enough" }
+    const store = storeOf({
+      about: { ...about, clock: { spent: 0 }, ended, place },
+      plan,
+    })
+    show(store)
+    open()
+    await pressed("Go on")
+    expect(store.resume).not.toHaveBeenCalled()
+    expect(screen.getByText(/About \$2(\.00)?\*/)).toBeTruthy()
+    await pressed("Rent it and go on")
+    expect(store.resume).toHaveBeenCalledOnce()
   })
 
   it("makes one from a goal", async () => {

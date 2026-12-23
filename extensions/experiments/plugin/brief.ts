@@ -3,6 +3,7 @@
  * takes: read the goal, write the plan, start, go on. The shapes in them are
  * `notebook.ts`'s; `notebook.test.ts` parses every example here with them.
  */
+import { cloudNames, type Machine, type Place } from "./machines.ts"
 import type { About, Helper, Limits, Question, RecordProblem } from "./notebook.ts"
 import { root } from "./notebook.ts"
 
@@ -17,6 +18,12 @@ export const examples = {
     text: "Which questions should count?",
     why: "evals/support has two sets, and they give different numbers.",
     options: ["The 400 real ones", "The 60 hard ones", "Both"],
+  },
+  place: {
+    where: "boat",
+    size: "default",
+    hours: 6,
+    why: "Each run takes minutes, and your computer stays free.",
   },
   document: {
     parts: [
@@ -107,6 +114,10 @@ export function opening(id: string, about: About, instructions: string): string 
       ? []
       : [`## Standing instructions\n${instructions.trim()}`]),
     `## Asking\n${writing}\n${asking(at)}`,
+    `## Where it runs
+Suggest where the work should run, in the key ${at}/place, before you end this turn:
+${show(examples.place)}
+where is "here": this computer, free, for small work or what only exists here. Or "boat": a rented cloud computer without a GPU, the usual choice for work that is long, heavy or should not touch this computer; size is small (2 CPUs, 4 GB), default (4, 8 GB), large (8, 16 GB) or xlarge (16, 32 GB). Or "gpu": only when the work can't do without one; size is the smallest GPU that fits, such as "A10" or "H100". hours is how long all of it may take. why is one short sentence for the person, who decides.`,
     `The person is choosing the helpers and the limits meanwhile. When you have asked, or have nothing to ask, end your turn. You are told when to write the plan.`,
   ].join("\n\n")
 }
@@ -134,15 +145,28 @@ function stopping(limits: Limits): string {
     : `Stop when ${all.join(", or ")}${all.length > 1 ? ", whichever comes first" : ""}. A run that is under way then stops too.`
 }
 
+/** Where the work will run, for the plan. */
+function placed(place: Place | undefined): string {
+  return place === undefined
+    ? "It runs on this computer."
+    : `It runs on a machine rented from ${cloudNames[place.cloud]} (${place.what}), for at most ${place.hours} hours. It is rented when they approve, not before, so plan for it and look at nothing there yet.`
+}
+
+/** The machine there is now, and how to work on it. */
+export function machineText(machine: Machine): string {
+  return `## The machine
+Do the work on a rented machine, not on this computer: cloud "${machine.cloud}", group "${machine.group}" (${machine.what}). It is new and empty, and it is erased when it stops, at ${new Date(machine.until).toISOString().slice(0, 16)}Z at the latest. Use the tools of nessa-machines: machine_status until it is ready (it takes a minute or more), send_file_to_machine, run_on_machine for what is quick, machine_job for the rest. Edit here, copy there, measure there, and bring back what matters as output before it stops. It can reach the internet and has none of the person's accounts: never put a password or key on it. Helpers share it, each in a folder of their own. If the tools refuse, say so in a question and end your turn: never fall back to this computer.`
+}
+
 /** Asks for the plan a person reads, once the helpers and the limits are chosen. */
 export function planning(id: string, about: About, limits: Limits): string {
   const at = `${root}${id}`
   return [
-    `The person has chosen who works and when it stops. ${team(about)} ${stopping(limits)}`,
+    `The person has chosen who works and when it stops. ${team(about)} ${placed(about.place)} ${stopping(limits)}`,
     `Write the plan now. Nothing is changed or measured until they approve it. ${writing} Use no other fields than these.`,
     `Key ${at}/document: what the person reads. Short plain sentences, no jargon, at most seven parts.
 ${show(examples.document)}
-Leave out the helpers and the limits: the screen shows them. tries lists what you try first; "by" may name the helper.`,
+Leave out the helpers, the limits and where it runs: the screen shows them. tries lists what you try first; "by" may name the helper.`,
     `Key ${at}/plan: the same plan as numbers.
 ${show(examples.plan)}
 better is "up" or "down". unit is written straight after a number, so " ms" has a space. target, guardrails and noise are optional; noise is what luck alone moves the metric by. In a guardrail, bound is "at-most" or "at-least", and relativeTo makes value a ratio of the start. areas are the approaches you try, 2 to 6 of them. Leave the start out: it is measured after they approve.`,
@@ -152,11 +176,17 @@ better is "up" or "down". unit is written straight after a number, so " ms" has 
 }
 
 /** Says yes to the plan, and how to work and write things down. */
-export function approval(id: string, about: About, limits: Limits): string {
+export function approval(
+  id: string,
+  about: About,
+  limits: Limits,
+  machine?: Machine,
+): string {
   const at = `${root}${id}`
   const { helpers = [] } = about
   return [
     `The person approved the plan. Start now. ${stopping(limits)}`,
+    ...(machine === undefined ? [] : [machineText(machine)]),
     `## How to work
 1. Measure where it starts, the way the plan says. Add it to ${at}/plan as "baseline":${show(examples.baseline)}. Never estimate or invent a number: write only what a command printed.
 2. For each run, write it as "running", make one change on top of the best run so far, measure it, then write it again as "kept" or "rejected" with the reason. Undo a rejected change. Write each step as it happens.
@@ -210,8 +240,8 @@ export const suggesting = (text: string) =>
   `The person suggests something to try: ${text}\n\nGive it a run soon, unless it was tried already; then say which run it was, in a note.`
 
 /** Goes on after a pause, a restart or a new limit. */
-export const continuing = (limits: Limits) =>
-  `Go on with the experiment, from what the records say. A run still written as "running" was cut off: write it as "stopped", or measure it again. ${stopping(limits)}`
+export const continuing = (limits: Limits, machine?: Machine) =>
+  `${machine === undefined ? "" : `${machineText(machine)}\n\n`}Go on with the experiment, from what the records say. A run still written as "running" was cut off: write it as "stopped", or measure it again. ${stopping(limits)}`
 
 /** Tells the lead of limits the person changed while it works. */
 export const relimited = (limits: Limits) =>

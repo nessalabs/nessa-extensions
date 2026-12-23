@@ -7,6 +7,7 @@
  * than the plan's `noise`, or than the run's own interval when that is wider.
  */
 import { formatSize, formatValue, type Metric } from "../model/index.ts"
+import { costSoFar, isLive, type Machine } from "./machines.ts"
 import {
   limitsOf,
   unanswered,
@@ -16,6 +17,9 @@ import {
   type WrittenAgent,
   type WrittenRun,
 } from "./notebook.ts"
+import { dollars, duration } from "./words.ts"
+
+export { dollars, duration }
 
 /** A chat of an experiment's, as Nessa lists it. */
 export interface Chat {
@@ -100,6 +104,17 @@ export interface Stop {
   readonly why: string
 }
 
+/** A rented machine as it stands. */
+export interface Rented {
+  readonly held: Machine
+  /** It may still run, and cost money. */
+  readonly live: boolean
+  /** Its time was up before it was given back. */
+  readonly over: boolean
+  /** An estimate, in dollars. */
+  readonly cost: number | undefined
+}
+
 export interface Experiment {
   readonly entry: Entry
   readonly state: State
@@ -119,7 +134,9 @@ export interface Experiment {
   /** Where it stands: the best run's score, or the start's. */
   readonly score: number | undefined
   readonly members: readonly Member[]
-  /** Money the agents reported, or nothing when none did. */
+  /** The machine it rented, the newest one. */
+  readonly machine: Rented | undefined
+  /** Money the agents reported and what the machine cost, or nothing when neither is known. */
   readonly money: number | undefined
   readonly minutes: number
   readonly limits: Limits
@@ -131,30 +148,12 @@ export interface Experiment {
 
 const minute = 60_000
 
-export function duration(minutes: number): string {
-  if (minutes < 1) return "under a minute"
-  if (minutes < 60) return `${Math.round(minutes)} min`
-  if (minutes < 2_880) {
-    const hours = Math.floor(minutes / 60)
-    const left = Math.round(minutes % 60)
-    return left === 0 || hours >= 10 ? `${hours} h` : `${hours} h ${left} min`
-  }
-  return `${Math.round(minutes / 1_440)} days`
-}
-
 export function ago(at: number, now: number): string {
   const minutes = (now - at) / minute
   if (minutes < 1) return "just now"
   if (minutes < 60) return `${Math.floor(minutes)} min ago`
   if (minutes < 1_440) return `${Math.floor(minutes / 60)} h ago`
   return minutes < 2_880 ? "yesterday" : `${Math.floor(minutes / 1_440)} days ago`
-}
-
-export function dollars(value: number): string {
-  return `$${value.toLocaleString("en-US", {
-    minimumFractionDigits: value >= 100 || Number.isInteger(value) ? 0 : 2,
-    maximumFractionDigits: value >= 100 ? 0 : 2,
-  })}`
 }
 
 export const counted = (n: number, one: string, other = `${one}s`) =>
@@ -563,8 +562,10 @@ export function experimentOf(
   const reached =
     target !== undefined && best?.score !== undefined && !better(up, target, best.score)
   const reported = runs.flatMap((run) => (run.money === undefined ? [] : [run.money]))
+  const machine = rentedOf(about.machine, now)
+  const costs = [...reported, ...(machine?.cost === undefined ? [] : [machine.cost])]
   const money =
-    reported.length === 0 ? undefined : reported.reduce((sum, each) => sum + each, 0)
+    costs.length === 0 ? undefined : costs.reduce((sum, each) => sum + each, 0)
   const minutes = minutesOf(entry, now)
   const limits = limitsOf(about)
   return {
@@ -585,6 +586,7 @@ export function experimentOf(
     best,
     score,
     members,
+    machine,
     money,
     minutes,
     limits,
@@ -603,9 +605,23 @@ export function experimentOf(
   }
 }
 
-/** Why it ends now, when a limit is used up. */
+function rentedOf(held: Machine | undefined, now: number): Rented | undefined {
+  return held === undefined
+    ? undefined
+    : {
+        held,
+        live: isLive(held, now),
+        over: held.stopped === undefined && now >= held.until,
+        cost: costSoFar(held, now),
+      }
+}
+
+/** Why it ends now, when a limit is used up, or the time of its machine is. */
 export function limitHit(experiment: Experiment): string | undefined {
-  return experiment.stops.find((stop) => stop.share >= 1)?.why
+  return (
+    experiment.stops.find((stop) => stop.share >= 1)?.why ??
+    (experiment.machine?.over === true ? "The time of its machine is up" : undefined)
+  )
 }
 
 /** A run and what it was built on, back to the start, oldest first. O(depth). */

@@ -80,6 +80,8 @@ plugin/           Experiments as a Nessa plugin, on the client Nessa gives the p
   brief.ts        what the agents are told at each step, with the records to write
   settings.ts     the plugin's settings record, and the agents Nessa can run
   chats.ts        what Nessa says of the plugin's chats: which are at work
+  machines.ts     what can be rented and for how much, and the machine an experiment has
+  words.ts        money and time as a person reads them
   view.ts         an experiment as the screens show it: verdicts, limits, who does what
   shelf.ts        which experiments the first screen shows, by words, group and order
   host.ts         what it uses of Nessa's client, and refusals in words
@@ -223,7 +225,8 @@ page ──record.write about──▶ Nessa's records ◀──write_record─�
   └──conversation.create, send, stop──▶ the lead's chat ───────────┘
 ```
 
-A person gives a goal, picks helpers, says when it stops, and approves a plan.
+A person gives a goal, picks helpers, says where it runs and when it stops, and
+approves a plan.
 The lead reads the goal at once and may ask questions at every step. Nothing is
 changed or measured before the plan is approved.
 
@@ -239,7 +242,19 @@ changed or measured before the plan is approved.
   and no way to this page.
 - **Limits**: the goal, money, time, a number of runs, or none. The page stops
   every chat when one is used up. It can only do so while it is open in some
-  window; the lead is told the limits too. Money is what the agents report.
+  window; the lead is told the limits too. Money is what the agents report and what
+  the machine costs.
+- **Where it runs.** The lead suggests this computer, a machine on Boat or a GPU,
+  and the person decides. Prices come from Nessa's public price list, or from a
+  connected account's own offers, and every sum is an estimate, marked `*`.
+  Without the right `compute.change.everywhere` all of it runs on this computer.
+- **A machine is rented for one experiment**, once the plan is approved. `about`
+  names it before it is asked for, so it can always be found. It is given back
+  when the experiment ends, is deleted, or never began because renting or telling
+  the lead failed; the page keeps trying while it is open, and Nessa or the
+  provider ends it at its time. Pausing keeps it, says what it costs, and offers
+  to stop it. Going on afterwards rents a new one, after asking. The lead gets
+  the machine's name, never an account or a key (`machines.ts`, `store.ts`).
 - **A step is kept, then told.** `about` holds what an agent is still to be told,
   under ids of its own, until Nessa has taken it. A step that can't be saved
   tells nobody; one that is saved is told later when it can't be told now. A
@@ -359,7 +374,7 @@ node extensions/experiments/verification/plugin.mjs --browser chromium
 
 It opens the built plugin page in a frame sandboxed as Nessa's is and drives it
 through Nessa's messages: settings, an experiment from its goal to a kept run, a question
-answered, the plan approved, a record repaired, stopping, and deleting it. Its host answers from memory, so it does not establish
+answered, a suggested machine taken, the plan approved, the machine rented and given back, a record repaired, stopping, and deleting it. Its host answers from memory, so it does not establish
 what Nessa allows; nessa-agent's `app-frame-records` and `app-frame-open-chat` stories do that part.
 
 The large-input verifier runs after `pnpm build`:
