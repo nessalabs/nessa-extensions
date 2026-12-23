@@ -412,10 +412,10 @@ function MachineCard({
   const [asking, setAsking] = useState(false)
   const { machine, state } = experiment
   if (machine === undefined) return null
-  const { held, live, cost } = machine
+  const { held, live, over, cost } = machine
   const left = Math.max(1, Math.ceil((held.until - now) / 60_000))
   // While agents work on it, stopping the experiment is what gives it back.
-  const idle = live && (state === "paused" || state === "done")
+  const idle = (live || over) && (state === "paused" || state === "done")
   return (
     <section className="card" aria-label="Its machine">
       <div className="cardhead">
@@ -436,7 +436,9 @@ function MachineCard({
               ? machineState === undefined
                 ? "Rented"
                 : machineWords[machineState]
-              : "Given back"}
+              : over
+                ? "Time is up, waiting to hear that it stopped"
+                : "Given back"}
           </dd>
         </div>
         {live ? (
@@ -456,7 +458,9 @@ function MachineCard({
       </dl>
       {idle ? (
         <p className="warn small">
-          Nobody works on it now, and it still costs {hourly(held.rate)}.
+          {live
+            ? `Nobody works on it now, and it still costs ${hourly(held.rate)}.`
+            : `Until it has stopped, it may still cost ${hourly(held.rate)}.`}
         </p>
       ) : null}
       {asking && idle ? (

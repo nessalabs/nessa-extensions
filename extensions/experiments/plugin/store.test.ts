@@ -96,6 +96,12 @@ function nessa(
       if (!machines.has(params.group)) throw new Refusal("compute_not_found")
       return { ready: true, machines: [{ state: "running" }] }
     },
+    groups: async (params) => {
+      await answer("compute.groups", params)
+      return {
+        groups: params.cloud === "boat" ? [...machines].map((group) => ({ group })) : [],
+      }
+    },
     start: async (params) => {
       machines.add(params.group)
       await answer("compute.start", params)
@@ -103,8 +109,7 @@ function nessa(
     },
     stop: async (params) => {
       await answer("compute.stop", params)
-      if (!machines.delete(params.group)) throw new Refusal("compute_not_found")
-      return {}
+      return { stopped: machines.delete(params.group) ? 1 : 0 }
     },
   }
   const host: Nessa = {
@@ -531,7 +536,7 @@ describe("an experiment from its goal to its end", () => {
     await store.approve(now())
     await store.pause(now())
     refuse("record.write", "unavailable")
-    await expect(store.resume(now())).rejects.toBeInstanceOf(Failed)
+    await expect(store.resume(now(), false)).rejects.toBeInstanceOf(Failed)
     expect(sent()).toHaveLength(told + 1)
   })
 
@@ -563,10 +568,10 @@ describe("an experiment from its goal to its end", () => {
     await store.approve(now())
     await store.end(now(), "Enough")
     refuse("conversation.send", "unavailable")
-    await store.resume(now())
+    await store.resume(now(), false)
     await store.end(now(), "Enough")
     refuse("conversation.send", undefined)
-    await store.resume(now())
+    await store.resume(now(), false)
     expect(now().about.ended).toBeUndefined()
     expect(arrived.filter((each) => each.startsWith("Go on"))).toHaveLength(1)
   })
@@ -697,7 +702,7 @@ describe("an experiment from its goal to its end", () => {
     )
     await store.pause(now())
     expect(stopped()).toEqual(["helper next", "helper now"])
-    await store.resume(now())
+    await store.resume(now(), false)
     reads = 0
     refuse("conversation.read", () => ((reads += 1) === 1 ? "unavailable" : undefined))
     await expect(store.pause(now())).rejects.toBeInstanceOf(Failed)
@@ -761,7 +766,7 @@ describe("an experiment from its goal to its end", () => {
     await store.pause(now())
     await pass(500)
     expect(now().about.ended).toBeUndefined()
-    await store.resume(now())
+    await store.resume(now(), false)
     await pass(5)
     expect(now().about.ended).toBeUndefined()
     await pass(6)
@@ -791,7 +796,7 @@ describe("an experiment from its goal to its end", () => {
     await say("finish", examples.finish)
     await pass(1)
     expect(now().about.ended?.why).toBe(examples.finish.text)
-    await store.resume(now())
+    await store.resume(now(), false)
     await pass(1)
     expect(now().about.ended).toBeUndefined()
     expect(now().finish).toBeUndefined()
@@ -850,7 +855,9 @@ describe("an experiment on a rented machine", () => {
     expect(all.sent().at(-1)?.params.text).toContain(`group "${machine?.group}"`)
     await all.pass(1)
     expect(calledFor(all, "compute.stop")).toHaveLength(0)
-    expect(all.store.shown().machines.get(all.now().id)).toBe("ready")
+    expect(all.store.shown().machines.get(all.now().about.machine?.group ?? "")).toBe(
+      "ready",
+    )
   })
 
   it("gives back what may have started when renting fails, and tells nobody to start", async () => {
@@ -907,7 +914,10 @@ describe("an experiment on a rented machine", () => {
     all.clock.now += 3_600_000
     await all.store.end(all.now(), "Enough")
     expect(all.machines.size).toBe(0)
-    await all.store.resume(all.now())
+    const starts = calledFor(all, "compute.start").length
+    await expect(all.store.resume(all.now(), false)).rejects.toThrow(/rent another/)
+    expect(calledFor(all, "compute.start")).toHaveLength(starts)
+    await all.store.resume(all.now(), true)
     const { machine } = all.now().about
     expect(machine).toMatchObject({ number: 2, before: 0.5 })
     expect(all.machines).toEqual(new Set([machine?.group]))
@@ -923,7 +933,7 @@ describe("an experiment on a rented machine", () => {
     expect(all.machines.size).toBe(0)
     await all.pass(1)
     expect(all.now().about.ended).toBeUndefined()
-    await all.store.resume(all.now())
+    await all.store.resume(all.now(), true)
     expect(all.now().about.machine?.number).toBe(2)
   })
 
@@ -948,5 +958,77 @@ describe("an experiment on a rented machine", () => {
     all.refuse("compute.stop", undefined)
     await all.store.remove(all.now())
     expect(all.machines.size).toBe(0)
+  })
+
+  it("asks again for a stop it never heard of, also when the time is up", async () => {
+    const all = await rented()
+    await all.store.approve(all.now())
+    all.refuse("compute.stop", "compute_unavailable")
+    await all.pass(125)
+    expect(all.now().about.ended).toBeDefined()
+    expect(all.now().about.machine?.stopped).toBeUndefined()
+    await expect(all.store.resume(all.now(), true)).rejects.toBeInstanceOf(Failed)
+    await expect(all.store.remove(all.now())).rejects.toBeInstanceOf(Failed)
+    expect(all.machines.size).toBe(1)
+    all.refuse("compute.stop", undefined)
+    await all.pass(2)
+    expect(all.machines.size).toBe(0)
+    const { machine } = all.now().about
+    expect(machine?.stopped).toBeGreaterThan(machine?.until ?? Infinity)
+  })
+
+  it("counts what a machine cost whose start was never answered", async () => {
+    const all = await rented()
+    all.refuse("compute.start", "compute_uncertain")
+    all.refuse("compute.stop", "compute_unavailable")
+    await expect(all.store.approve(all.now())).rejects.toBeInstanceOf(Failed)
+    all.clock.now += 1_800_000
+    all.refuse("compute.start", undefined)
+    all.refuse("compute.stop", undefined)
+    await all.pass(1)
+    await all.store.approve(all.now())
+    expect(all.now().about.machine?.before).toBeGreaterThan(0.2)
+  })
+
+  it("stops what it rented when another window went on or deleted it meanwhile", async () => {
+    const all = await rented()
+    const stale = all.now()
+    await all.store.approve(stale)
+    const group = all.now().about.machine?.group ?? ""
+    await expect(all.store.approve(stale)).rejects.toBeInstanceOf(Failed)
+    expect([...all.machines]).toEqual([group])
+    expect(calledFor(all, "compute.stop")).toHaveLength(0)
+  })
+
+  it("sends no start that names a machine whose time is up", async () => {
+    const all = await rented()
+    all.refuse("conversation.send", "unavailable")
+    await all.store.approve(all.now())
+    const old = all.now().about.machine?.group ?? ""
+    expect(all.now().about.owed?.begins).toBe(true)
+    await all.pass(125)
+    expect(all.now().about.ended).toBeDefined()
+    all.refuse("conversation.send", undefined)
+    const told = all.sent().length
+    await all.store.resume(all.now(), true)
+    const texts = all
+      .sent()
+      .slice(told)
+      .map((each) => String(each.params.text))
+    expect(texts).toHaveLength(1)
+    expect(texts[0]).toContain("The person approved the plan")
+    expect(texts[0]).toContain(`group "${all.now().about.machine?.group}"`)
+    expect(texts[0]).not.toContain(`group "${old}"`)
+  })
+
+  it("stops its machine when an agent wrote over it and it is deleted", async () => {
+    const all = await rented()
+    await all.store.approve(all.now())
+    all.machines.add("xp-another-1")
+    await all.say("about", { title: "Mine now" })
+    await all.pass(1)
+    expect(all.now().broken).toBe(true)
+    await all.store.remove(all.now())
+    expect([...all.machines]).toEqual(["xp-another-1"])
   })
 })

@@ -217,7 +217,9 @@ describe("the Experiments plugin", () => {
     expect(store.resume).not.toHaveBeenCalled()
     expect(screen.getByText(/About \$2(\.00)?\*/)).toBeTruthy()
     await pressed("Rent it and go on")
-    expect(store.resume).toHaveBeenCalledOnce()
+    expect(vi.mocked(store.resume).mock.calls.map(([, renting]) => renting)).toEqual([
+      true,
+    ])
   })
 
   it("makes one from a goal", async () => {

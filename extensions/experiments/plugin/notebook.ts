@@ -24,7 +24,14 @@ import { z } from "zod/v4"
 import { limit, metric as metricShape } from "../model/definition.ts"
 import { changedFile, measures, progress, refuseProto } from "../model/experiment.ts"
 import { count, id, instant, number, text, tone, value } from "../model/values.ts"
-import { machine, place, suggestion, type Suggestion } from "./machines.ts"
+import {
+  isGroupOf,
+  machine,
+  place,
+  suggestion,
+  type Machine,
+  type Suggestion,
+} from "./machines.ts"
 import type { HeldRecord, Records } from "./records.ts"
 
 export const root = "experiments/"
@@ -324,6 +331,20 @@ export function aboutRead(record: unknown): About | undefined {
   if (!held.success) return undefined
   try {
     return about.safeParse(JSON.parse(held.data.json)).data
+  } catch {
+    return undefined
+  }
+}
+
+/** The machine a kept `about` names for this experiment, also when the rest can't be read. */
+export function machineOf(id: string, record: unknown): Machine | undefined {
+  const held = z.object({ json: z.string() }).safeParse(record).data
+  if (held === undefined) return undefined
+  try {
+    const read = z.object({ machine }).safeParse(JSON.parse(held.json)).data
+    return read !== undefined && isGroupOf(id, read.machine.group)
+      ? read.machine
+      : undefined
   } catch {
     return undefined
   }

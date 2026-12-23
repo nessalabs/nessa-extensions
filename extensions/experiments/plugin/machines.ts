@@ -55,7 +55,7 @@ export const machine = z.strictObject({
   from: instant,
   /** When it stops by itself. */
   until: instant,
-  /** When it was given back before that. */
+  /** When it was given back. Until this is known, it may still run. */
   stopped: instant.exactOptional(),
   /** What the ones before it cost, in dollars. */
   before: value.nonnegative().exactOptional(),
@@ -301,14 +301,30 @@ export function suggested(
   return all.find((each) => rentals.connected.has(each.cloud)) ?? all[0]
 }
 
-/** Whether it may still run, and cost money. */
+/** Whether nobody has said yet that it stopped, so it may still cost money. */
+export const isOwed = (held: Machine | undefined): held is Machine =>
+  held !== undefined && held.stopped === undefined
+
+/** Whether work can be done on it: it was not given back, and has time left. */
 export const isLive = (held: Machine | undefined, now: number): held is Machine =>
   held !== undefined && held.stopped === undefined && now < held.until
+
+/** The name of an experiment's machine. Nothing else goes by a name like it. */
+export const groupOf = (id: string, number: number) => `xp-${id}-${number}`
+export const isGroupOf = (id: string, group: string) => group.startsWith(`xp-${id}-`)
+
+const groups = z.object({ groups: z.array(z.object({ group: z.string() })) })
+
+/** The names of an experiment's machines among all that Nessa lists. */
+export const groupsOf = (id: string, listed: unknown): readonly string[] =>
+  (groups.safeParse(listed).data?.groups ?? [])
+    .map((each) => each.group)
+    .filter((group) => isGroupOf(id, group))
 
 /** What it and the ones before it have cost so far, in dollars. */
 export function costSoFar(held: Machine, now: number): number | undefined {
   if (held.rate === undefined) return held.before
-  const end = Math.min(now, held.stopped ?? held.until, held.until)
+  const end = held.stopped ?? Math.min(now, held.until)
   return (held.before ?? 0) + (Math.max(0, end - held.from) / 3_600_000) * held.rate
 }
 

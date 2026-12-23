@@ -203,7 +203,7 @@ ${writing} Times come from \`date -u +%Y-%m-%dT%H:%M:%SZ\`. Leave out a field yo
 
 Key ${at}/runs/1, then /runs/2 and so on:
 ${show(examples.run)}
-outcome is "running" (no score, no settledAt; add "progress":{"done":40,"total":400} as it goes), "kept" or "rejected". "parent":1 names the run it builds on; leave it out for the start. "money" is what the run cost in dollars, only when a bill or a tool said so. diff holds the lines that matter, at most 40. Optional: "parts":{"Refunds":71} breaks the score down, also in the baseline; "moved":[{"title","move":"fixed" or "broken","before","after"}] lists cases that changed; "settings":{"batch":"32"} when runs differ by settings; "curve":[[step,value]] with "curve":{"x":"Step","y":"Loss"} in the plan.
+outcome is "running" (no score, no settledAt; add "progress":{"done":40,"total":400} as it goes), "kept" or "rejected". "parent":1 names the run it builds on; leave it out for the start. "money" is what the run cost in dollars, only when a bill or a tool said so, and without the rented machine, which is counted already. diff holds the lines that matter, at most 40. Optional: "parts":{"Refunds":71} breaks the score down, also in the baseline; "moved":[{"title","move":"fixed" or "broken","before","after"}] lists cases that changed; "settings":{"batch":"32"} when runs differ by settings; "curve":[[step,value]] with "curve":{"x":"Step","y":"Loss"} in the plan.
 
 Key ${at}/agents/wren, one for each agent, you included as /agents/lead:
 ${show(examples.agent)}
