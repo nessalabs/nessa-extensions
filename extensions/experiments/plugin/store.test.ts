@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest"
 
-import { Refusal, type Host } from "./host.ts"
+import type { Nessa } from "./host.ts"
 import { examples } from "./brief.ts"
 import { entries, root, type Limits } from "./notebook.ts"
 import { defaultSettings, settingsOf } from "./settings.ts"
 import { experimentStore, Failed, type Store } from "./store.ts"
+
+class Refusal extends Error {
+  constructor(readonly code: string) {
+    super(code)
+  }
+}
 
 /** Nessa's records and chats, as `record.*` and `conversation.*` answer. */
 function nessa(
@@ -15,63 +21,77 @@ function nessa(
   const asked = new Map<string, string>()
   let revision = 0
   let deletions = 0
-  const host: Host = {
-    project: () => "ch_aaaaaaaaaa",
-    onProject: () => () => undefined,
-    openChat: async (conversationId) => {
-      calls.push({ method: "open", params: { conversationId } })
-      const refused = refuse("open", 1)
-      if (refused !== undefined) throw new Refusal(refused)
-      return {}
-    },
-    call: async (method, given) => {
-      const params = given as Record<string, unknown>
-      calls.push({ method, params })
-      if (method === "conversation.create" || method === "conversation.send") {
-        const id = String(params.requestId)
-        const said = JSON.stringify(params)
-        if ((asked.get(id) ?? said) !== said) throw new Refusal("submission_conflict")
-        asked.set(id, said)
-      }
-      const refused = refuse(
-        method,
-        calls.filter((each) => each.method === method).length,
+  const answer = async (method: string, given: object = {}): Promise<unknown> => {
+    const params = given as Record<string, unknown>
+    calls.push({ method, params })
+    if (method === "conversation.create" || method === "conversation.send") {
+      const id = String(params.requestId)
+      const said = JSON.stringify(params)
+      if ((asked.get(id) ?? said) !== said) throw new Refusal("submission_conflict")
+      asked.set(id, said)
+    }
+    const refused = refuse(method, calls.filter((each) => each.method === method).length)
+    if (refused !== undefined) throw new Refusal(refused)
+    const key = String(params.key)
+    if (method === "record.write") {
+      if (
+        params.ifRevision !== undefined &&
+        params.ifRevision !== (held.get(key)?.revision ?? 0)
       )
-      if (refused !== undefined) throw new Refusal(refused)
-      const key = String(params.key)
-      if (method === "record.write") {
-        if (
-          params.ifRevision !== undefined &&
-          params.ifRevision !== (held.get(key)?.revision ?? 0)
-        )
-          throw new Refusal("app_record_conflict")
-        revision += 1
-        held.set(key, { key, json: String(params.json), revision })
-        return { revision }
-      }
-      if (method === "record.read") return { record: held.get(key) }
-      if (method === "record.delete") {
-        if (held.delete(key)) deletions += 1
-        return { deleted: true }
-      }
-      if (method !== "record.list") return {}
-      const after = params.after as { revision: number; deletions: number } | undefined
-      const restarted = after !== undefined && after.deletions !== deletions
-      const from = after === undefined || restarted ? 0 : after.revision
-      return {
-        records: [...held.values()]
-          .filter((record) => record.revision > from)
-          .sort((one, other) => one.revision - other.revision),
-        cursor: { revision, deletions },
-        more: false,
-        restarted,
-      }
+        throw new Refusal("app_record_conflict")
+      revision += 1
+      held.set(key, { key, json: String(params.json), revision })
+      return { revision }
+    }
+    if (method === "record.read") return { record: held.get(key) }
+    if (method === "record.delete") {
+      if (held.delete(key)) deletions += 1
+      return { deleted: true }
+    }
+    if (method !== "record.list") return {}
+    const after = params.after as { revision: number; deletions: number } | undefined
+    const restarted = after !== undefined && after.deletions !== deletions
+    const from = after === undefined || restarted ? 0 : after.revision
+    return {
+      records: [...held.values()]
+        .filter((record) => record.revision > from)
+        .sort((one, other) => one.revision - other.revision),
+      cursor: { revision, deletions },
+      more: false,
+      restarted,
+    }
+  }
+  const host: Nessa = {
+    theme: "light",
+    onContext: (hear) => {
+      hear({ projectId: "ch_aaaaaaaaaa" })
+      return () => undefined
+    },
+    refusal: (cause) => (cause instanceof Refusal ? cause.code : undefined),
+    open: ({ conversationId }) => answer("open", { conversationId }),
+    client: {
+      appRecords: {
+        list: (params) => answer("record.list", params),
+        read: (params) =>
+          answer("record.read", params) as Promise<{ readonly record?: unknown }>,
+        write: (params) =>
+          answer("record.write", params) as Promise<{ readonly revision: number }>,
+        delete: (params) => answer("record.delete", params),
+      },
+      conversation: {
+        list: () => answer("conversation.list"),
+        read: (conversationId) => answer("conversation.read", { conversationId }),
+        stop: (turn) => answer("conversation.stop", turn),
+      },
+      createThread: (chat) => answer("conversation.create", chat),
+      sendMessage: (conversationId, text, ids) =>
+        answer("conversation.send", { conversationId, text, ...ids }),
     },
   }
   return { host, calls, held }
 }
 
-function opened(host: Host, clock = { now: 1_000_000 }) {
+function opened(host: Nessa, clock = { now: 1_000_000 }) {
   const later: { ms: number; run: () => void }[] = []
   let ids = 0
   const store = experimentStore(host, {
@@ -277,7 +297,7 @@ describe("the plugin's store", () => {
     const [entry] = listed(store)
     if (entry === undefined) throw new Error("the experiment is not listed")
     await store.remove(entry)
-    await host.call("record.write", { key: `${root}${id}/runs/1`, json: "{}" })
+    await host.client.appRecords.write({ key: `${root}${id}/runs/1`, json: "{}" })
     for (let turn = 0; turn < 4; turn += 1) {
       await quiet()
       later.at(-1)?.run()
@@ -293,7 +313,7 @@ describe("the plugin's store", () => {
     const { store } = opened(host)
     store.watch()
     const { id } = await store.create(made, defaultSettings)
-    await host.call("record.write", { key: `${root}${id}/notes/1`, json: "{}" })
+    await host.client.appRecords.write({ key: `${root}${id}/notes/1`, json: "{}" })
     await store.save(defaultSettings, 0)
     await quiet()
     const [entry] = listed(store)
@@ -314,21 +334,28 @@ async function underway(
 ) {
   const clock = { now: 1_000_000 }
   const fake = nessa()
-  const { call } = fake.host
-  const host: Host = {
+  const { conversation } = fake.host.client
+  const host: Nessa = {
     ...fake.host,
-    call: async (method, params) => {
-      const answer = await call(method, params)
-      if (method === "conversation.list") return { conversations: chats() }
-      if (method === "conversation.read")
-        return {
-          messages: [
-            { executionId: "done", status: "completed" },
-            { executionId: "now", status: "running" },
-            { executionId: "next", status: "queued" },
-          ],
-        }
-      return answer
+    client: {
+      ...fake.host.client,
+      conversation: {
+        ...conversation,
+        list: async () => {
+          await conversation.list()
+          return { conversations: chats() }
+        },
+        read: async (id) => {
+          await conversation.read(id)
+          return {
+            messages: [
+              { executionId: "done", status: "completed" },
+              { executionId: "now", status: "running" },
+              { executionId: "next", status: "queued" },
+            ],
+          }
+        },
+      },
     },
   }
   const { store, later } = opened(host, clock)
@@ -341,7 +368,7 @@ async function underway(
     return entry
   }
   const say = (key: string, value: unknown) =>
-    host.call("record.write", {
+    host.client.appRecords.write({
       key: `${root}${id}/${key}`,
       json: JSON.stringify(value),
     })
@@ -377,6 +404,20 @@ describe("an experiment from its goal to its end", () => {
     expect(sent().at(-1)?.params.text).toContain("approved the plan")
     expect(now().about.step).toBeUndefined()
     expect(now().about.clock).toEqual({ spent: 0, since: 1_060_000 })
+  })
+
+  it("shows the lead at work as soon as it was told, before Nessa lists it so", async () => {
+    let running = false
+    const { store, now, pass } = await underway({ runs: 3 }, () => [
+      { conversationId: "00000002-id", running },
+    ])
+    await pass(1)
+    expect(store.shown().chats?.get(now().about.chat)?.running).toBe(false)
+    await store.approve(now())
+    expect(store.shown().chats?.get(now().about.chat)?.running).toBe(true)
+    running = true
+    await pass(1)
+    expect(store.shown().chats?.get(now().about.chat)?.running).toBe(true)
   })
 
   it("sends a step once, however often it is asked for", async () => {

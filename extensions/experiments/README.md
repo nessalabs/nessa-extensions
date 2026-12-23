@@ -73,7 +73,7 @@ app/              the MCP App, in the browser
   main.tsx        the document's entry: `mountApp`, declaring inline and fullscreen
   index.html      the document the build inlines into one file
   run-reads.ts    where the full view's runs come from: read again, or already held
-plugin/           Experiments as a Nessa plugin, on Nessa's `nessa/call` and `nessa/open` bridge
+plugin/           Experiments as a Nessa plugin, on the client Nessa gives the page (`window.nessa`)
   manifest.json   what the package asks Nessa for, and the page it has
   records.ts      the page's copy of its records, page by page
   notebook.ts     the records as experiments: shapes, defaults, what is left out
@@ -81,7 +81,7 @@ plugin/           Experiments as a Nessa plugin, on Nessa's `nessa/call` and `ne
   settings.ts     the plugin's settings record, and the agents Nessa can run
   chats.ts        what Nessa says of the plugin's chats: which are at work
   view.ts         an experiment as the screens show it: verdicts, limits, who does what
-  host.ts         the bridge, and refusals in words
+  host.ts         what it uses of Nessa's client, and refusals in words
   theme.ts        Nessa's theme and tokens, followed
   store.ts        reads what changed, does what a person asks, and keeps the limits
   screens/        the screens: props in

@@ -2,7 +2,6 @@
 import "../app/csp.ts"
 import { createRoot } from "react-dom/client"
 
-import { connect } from "./host.ts"
 import { PluginApp } from "./plugin-app.tsx"
 import { experimentStore } from "./store.ts"
 import { followTheme } from "./theme.ts"
@@ -13,12 +12,13 @@ const after = (ms: number, run: () => void) => {
 }
 
 const root = document.getElementById("root")
-if (root !== null) {
-  followTheme(window, window.parent)
+const { nessa } = window
+if (root !== null && nessa !== undefined) {
+  followTheme(nessa, document)
   const clock = { now: () => Date.now(), after }
-  const store = experimentStore(connect(window, window.parent), {
+  const store = experimentStore(nessa, {
     ...clock,
     newId: () => crypto.randomUUID(),
   })
   createRoot(root).render(<PluginApp store={store} clock={clock} />)
-}
+} else if (root !== null) root.textContent = "Update Nessa to use Experiments."

@@ -32,7 +32,7 @@ import {
   suggesting,
 } from "./brief.ts"
 import { chatsListed, openTurns, same } from "./chats.ts"
-import { Refusal, refusalText, type Host } from "./host.ts"
+import { refusalText, type Nessa } from "./host.ts"
 import {
   entries,
   limitsOf,
@@ -106,7 +106,7 @@ export class Failed extends Error {
 export function failureText(cause: unknown): string {
   return cause instanceof Failed && cause.message !== ""
     ? cause.message
-    : refusalText(cause)
+    : refusalText(undefined)
 }
 
 export interface Store {
@@ -162,7 +162,12 @@ export function titleOf(goal: string): string {
 
 const tooLong = "This is too long to send. Say it in fewer words."
 
-export function experimentStore(host: Host, timing: Timing): Store {
+export function experimentStore(nessa: Nessa, timing: Timing): Store {
+  const { appRecords: records } = nessa.client
+  let project: string | undefined
+  nessa.onContext((context) => {
+    project = context.projectId
+  })
   let mirror: Mirror = emptyMirror
   let shown: Shown = { records: undefined, chats: undefined, trouble: undefined }
   let wait = soon
@@ -194,7 +199,7 @@ export function experimentStore(host: Host, timing: Timing): Store {
     if (mirror.shown === undefined || mirror.shown === swept) return
     swept = mirror.shown
     try {
-      for (const key of orphans(swept)) await host.call("record.delete", { key })
+      for (const key of orphans(swept)) await records.delete({ key })
     } catch {
       // Nobody asked for this and nothing shows it: the next read tries again.
       swept = undefined
@@ -213,8 +218,7 @@ export function experimentStore(host: Host, timing: Timing): Store {
       let more = true
       while (more && watching > 0) {
         again = false
-        const answer = await host.call(
-          "record.list",
+        const answer = await records.list(
           mirror.cursor === undefined ? {} : { after: mirror.cursor },
         )
         const page = recordPage(answer)
@@ -228,7 +232,7 @@ export function experimentStore(host: Host, timing: Timing): Store {
       await look()
       await keep()
     } catch (cause) {
-      show({ records: mirror.shown, trouble: refusalText(cause) })
+      show({ records: mirror.shown, trouble: refusalText(nessa.refusal(cause)) })
       wait = Math.min(wait * 2, latest)
     } finally {
       reading = false
@@ -236,27 +240,23 @@ export function experimentStore(host: Host, timing: Timing): Store {
     }
   }
 
-  const inWords = async (asked: Promise<unknown>) => {
+  const inWords = async <Value>(asked: Promise<Value>): Promise<Value> => {
     try {
       return await asked
     } catch (cause) {
-      throw new Failed(
-        refusalText(cause),
-        cause instanceof Refusal ? cause.code : undefined,
-      )
+      const code = nessa.refusal(cause)
+      throw new Failed(refusalText(code), code)
     }
   }
 
-  const ask = (method: string, params: unknown) => inWords(host.call(method, params))
-
   const write = async (key: string, value: unknown, ifRevision?: number) => {
-    const answer = (await ask("record.write", {
-      key,
-      json: JSON.stringify(value),
-      ...(ifRevision === undefined ? {} : { ifRevision }),
-    })) as { readonly revision?: unknown } | null
-    const revision = answer?.revision
-    if (typeof revision !== "number") throw new Failed()
+    const { revision } = await inWords(
+      records.write({
+        key,
+        json: JSON.stringify(value),
+        ...(ifRevision === undefined ? {} : { ifRevision }),
+      }),
+    )
     mirror = written(mirror, { key, value, revision })
     show({ records: mirror.shown })
     void read()
@@ -270,15 +270,14 @@ export function experimentStore(host: Host, timing: Timing): Store {
     executionId = timing.newId(),
   ) => {
     if (bytesOf(text) > maxMessageBytes) throw new Failed(tooLong)
-    await ask("conversation.send", {
-      conversationId: chat,
-      requestId,
-      executionId,
-      text,
-      attachments: [],
-      files: [],
-    })
+    await inWords(nessa.client.sendMessage(chat, text, { requestId, executionId }))
     told.set(chat, timing.now())
+    // It is at work from here on; Nessa's list says so a moment later.
+    looked = timing.now()
+    if (shown.chats !== undefined)
+      show({
+        chats: new Map(shown.chats).set(chat, { running: true, waiting: false }),
+      })
   }
 
   /**
@@ -322,23 +321,21 @@ export function experimentStore(host: Host, timing: Timing): Store {
     revision: number,
     settings: Settings,
   ) => {
-    const channelId = host.project()
+    const channelId = project
     if (channelId === undefined) throw new Failed("Experiments isn't set up yet.")
     const text = opening(id, about, settings.instructions)
     if (bytesOf(text) > maxMessageBytes) throw new Failed(tooLong)
-    await ask("conversation.create", {
-      conversationId: about.chat,
-      requestId: timing.newId(),
-      channelId,
-      approvalMode: "auto",
-      ...(about.agent === undefined ? {} : { agent: about.agent }),
-      ...(about.model === undefined ? {} : { model: about.model }),
-    })
-    const read = (await ask("record.read", { key: `${root}${id}/about` })) as {
-      readonly record?: unknown
-    } | null
-    if (read?.record === undefined || read.record === null)
-      throw new Failed("This experiment was deleted.")
+    await inWords(
+      nessa.client.createThread({
+        conversationId: about.chat,
+        channelId,
+        approvalMode: "auto",
+        ...(about.agent === undefined ? {} : { agent: about.agent }),
+        ...(about.model === undefined ? {} : { model: about.model }),
+      }),
+    )
+    const read = await inWords(records.read({ key: `${root}${id}/about` }))
+    if (read.record === undefined) throw new Failed("This experiment was deleted.")
     try {
       await send(about.chat, text, about.requests.send, about.requests.execution)
     } catch (cause) {
@@ -361,21 +358,19 @@ export function experimentStore(host: Host, timing: Timing): Store {
     )
     if (!under || watching === 0 || timing.now() - looked < chatsEvery) return
     looked = timing.now()
-    const chats = chatsListed(await host.call("conversation.list", {}))
+    const chats = chatsListed(await nessa.client.conversation.list())
     if (chats !== undefined && !same(chats, shown.chats)) show({ chats })
   }
 
   /** Stops every turn that runs or waits in `chat`. */
   const stopChat = async (chat: string) => {
     for (const executionId of openTurns(
-      await ask("conversation.read", { conversationId: chat }),
+      await inWords(nessa.client.conversation.read(chat)),
     ))
       try {
-        await ask("conversation.stop", {
-          conversationId: chat,
-          requestId: timing.newId(),
-          executionId,
-        })
+        await inWords(
+          nessa.client.conversation.stop({ conversationId: chat, executionId }),
+        )
       } catch (cause) {
         // It ended by itself in between.
         if (!(cause instanceof Failed && over.has(cause.code ?? ""))) throw cause
@@ -571,17 +566,16 @@ export function experimentStore(host: Host, timing: Timing): Store {
       alone(entry, async () => {
         const { ended: _over, ...about } = entry.about
         if (entry.finish !== undefined)
-          await ask("record.delete", { key: `${root}${entry.id}/finish` })
+          await inWords(records.delete({ key: `${root}${entry.id}/finish` }))
         await send(about.chat, continuing(limitsOf(about)))
         await keepAbout(entry, {
           ...about,
           clock: { spent: spent(entry), since: timing.now() },
         })
-        looked = 0
       }),
     openChat: async (chat) => {
       try {
-        await inWords(host.openChat(chat))
+        await inWords(nessa.open({ kind: "chat", conversationId: chat }))
       } catch (cause) {
         throw cause instanceof Failed && cause.code === "not_found"
           ? new Failed(
@@ -593,7 +587,7 @@ export function experimentStore(host: Host, timing: Timing): Store {
     remove: async (entry) => {
       if (entry.started && !entry.broken && entry.about.ended === undefined)
         await alone(entry, () => halt(entry))
-      for (const key of entry.keys) await ask("record.delete", { key })
+      for (const key of entry.keys) await inWords(records.delete({ key }))
       void read()
     },
     save: (settings, revision) => write(settingsKey, settings, revision),

@@ -1,12 +1,11 @@
 /**
  * node extensions/experiments/verification/plugin.mjs [--browser chromium|webkit]
  *
- * Node 24, after pnpm build. Drives the built plugin page through its own
- * bridge, in a frame sandboxed as Nessa's is: settings, an experiment from its
+ * Node 24, after pnpm build. Drives the built plugin page in a frame sandboxed as Nessa's is: settings, an experiment from its
  * goal to a run it kept, with a question answered and the plan approved on the
  * way, a record repaired, a piece drawn in its own frame, stopping, and
- * deleting it. The host here answers `nessa/call` from memory and plays the
- * agent; it stands for the bridge's messages, not for Nessa's rules. Both
+ * deleting it. The host here answers from memory and plays the agent, and
+ * the page is given a stand-in for Nessa's client; neither is Nessa's rules. Both
  * engines run unless one is named, and a missing one fails the run.
  */
 import { createServer } from "node:http"
@@ -21,8 +20,55 @@ const page = await readFile(join(here, "../dist/plugin/index.html"), "utf8")
 const named = process.argv.indexOf("--browser")
 const engines = named === -1 ? ["chromium", "webkit"] : [process.argv[named + 1]]
 
+/** Runs in the page, before it: what of Nessa's client the page uses, over `nessa/call`. */
+function client() {
+  let asked = 0
+  const waiting = new Map()
+  let hear = () => undefined
+  window.addEventListener("message", ({ source, data }) => {
+    if (source !== parent) return
+    if (data.method === "nessa/app-context") hear(data.params)
+    const { resolve, reject } = waiting.get(data.id) ?? {}
+    if (data.error) reject(Object.assign(new Error(), { code: data.error.message }))
+    else resolve?.(data.result)
+  })
+  const post = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*")
+  const ask = (method, params) =>
+    new Promise((resolve, reject) => {
+      asked += 1
+      waiting.set(asked, { resolve, reject })
+      post({ id: asked, method, params })
+    })
+  const call = (method) => (params) => ask("nessa/call", { method, params })
+  window.nessa = {
+    theme: "dark",
+    refusal: (cause) => cause.code,
+    onContext: (handler) => {
+      hear = handler
+      post({ method: "nessa/ready" })
+    },
+    open: (what) => ask("nessa/open", what),
+    client: {
+      appRecords: {
+        list: call("record.list"),
+        read: call("record.read"),
+        write: call("record.write"),
+        delete: call("record.delete"),
+      },
+      conversation: {
+        list: call("conversation.list"),
+        read: (conversationId) => call("conversation.read")({ conversationId }),
+        stop: call("conversation.stop"),
+      },
+      createThread: call("conversation.create"),
+      sendMessage: (conversationId, text, ids) =>
+        call("conversation.send")({ conversationId, text, ...ids }),
+    },
+  }
+}
+
 /** Runs in the host window: Nessa's side of the bridge, and the agent. */
-function host({ html, examples }) {
+function host({ html, examples, client }) {
   const held = new Map()
   let revision = 0
   let deletions = 0
@@ -125,6 +171,7 @@ function host({ html, examples }) {
   })
   frame.srcdoc =
     '<style id="nessa-host-tokens">:root{color-scheme:dark;--background:rgb(1, 2, 3)}</style>' +
+    `<script>(${client})()</script>` +
     html
   document.body.append(frame)
 }
@@ -159,7 +206,11 @@ try {
     // Before the examples' own times: nothing in an experiment predates it.
     await window.clock.install({ time: "2026-01-05T09:00:00Z" })
     await window.goto(`http://127.0.0.1:${server.address().port}`)
-    await window.evaluate(host, { html: page, examples })
+    await window.evaluate(host, {
+      html: page,
+      examples,
+      client: String(client),
+    })
     const app = window.frameLocator("iframe")
     const press = (label) => app.getByRole("button", { name: label, exact: true }).click()
 

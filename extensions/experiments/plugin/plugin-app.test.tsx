@@ -2,7 +2,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { connect } from "./host.ts"
 import { examples } from "./brief.ts"
 import { followTheme } from "./theme.ts"
 import { root, type About } from "./notebook.ts"
@@ -213,63 +212,15 @@ describe("the Experiments plugin", () => {
   })
 })
 
-describe("the bridge to Nessa", () => {
-  const message = (data: unknown, source: unknown) =>
-    window.dispatchEvent(
-      Object.assign(new Event("message"), { data, source }) as unknown as Event,
-    )
-
-  it("answers its own calls, and hears only the window that holds it", async () => {
-    const posted: unknown[] = []
-    const parent = {
-      postMessage: (data: unknown) => posted.push(data),
-    } as unknown as Window
-    const host = connect(window, parent)
-    expect(posted).toEqual([{ jsonrpc: "2.0", method: "nessa/ready" }])
-    const context = {
-      jsonrpc: "2.0",
-      method: "nessa/app-context",
-      params: { projectId: "ch_a" },
-    }
-    message(context, window)
-    expect(host.project()).toBeUndefined()
-    message(context, parent)
-    expect(host.project()).toBe("ch_a")
-    const read = host.call("record.list", {})
-    const refused = host.call("record.write", {})
-    message({ jsonrpc: "2.0", id: 1, result: { ok: true } }, parent)
-    message({ jsonrpc: "2.0", id: 2, error: { message: "forbidden" } }, parent)
-    await expect(read).resolves.toEqual({ ok: true })
-    await expect(refused).rejects.toMatchObject({ code: "forbidden" })
-    void host.openChat("chat-1")
-    expect(posted.at(-1)).toEqual({
-      jsonrpc: "2.0",
-      id: 3,
-      method: "nessa/open",
-      params: { kind: "chat", conversationId: "chat-1" },
-    })
-  })
-})
-
 describe("Nessa's theme", () => {
-  it("is followed from the window that holds the page, and from nowhere else", () => {
-    const parent = {} as Window
-    followTheme(window, parent)
-    const say = (theme: string, source: unknown) =>
-      window.dispatchEvent(
-        Object.assign(new Event("message"), {
-          data: {
-            jsonrpc: "2.0",
-            method: "nessa/host-context",
-            params: { theme, tokens: { "--background": "black", "--other": "red" } },
-          },
-          source,
-        }),
-      )
-    say("dark", window)
-    expect(document.body.dataset.nessaMode).not.toBe("dark")
-    say("dark", parent)
-    expect(document.body.dataset.nessaMode).toBe("dark")
+  it("is worn, and followed when Nessa writes another", async () => {
+    const nessa: { theme: "light" | "dark" } = { theme: "light" }
+    const tokens = document.head.appendChild(document.createElement("style"))
+    followTheme(nessa, document)
+    expect(document.body.dataset.nessaMode).toBe("light")
+    nessa.theme = "dark"
+    tokens.textContent = ":root{--background:black;--other:red}"
+    await vi.waitFor(() => expect(document.body.dataset.nessaMode).toBe("dark"))
     expect(document.body.style.getPropertyValue("--background")).toBe("black")
     expect(document.body.style.getPropertyValue("--other")).toBe("")
   })

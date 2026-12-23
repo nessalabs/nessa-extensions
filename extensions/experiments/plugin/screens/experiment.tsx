@@ -16,6 +16,9 @@ import { firstTable, RunsTable } from "./runs.tsx"
 import { PlanDocument } from "./setup.tsx"
 import { nearness } from "../view.ts"
 
+/** A title is often the goal's own words: said once is enough. */
+const plain = (text: string) => text.trim().replace(/[.!]$/, "")
+
 function Problems({
   problems,
   onRepair,
@@ -195,7 +198,9 @@ export function ExperimentScreen({
           <Art id={entry.id} progress={nearness(experiment)} className="thumb lg" />
           <div>
             <h1>{about.title}</h1>
-            <p className="goal">{about.goal}</p>
+            {plain(about.goal) !== plain(about.title) && (
+              <p className="goal">{about.goal}</p>
+            )}
           </div>
         </div>
         {state === "broken" ? null : (

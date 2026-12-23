@@ -503,12 +503,14 @@ export function PlanDocument({
       <section className="part">
         <h2>Who works on it</h2>
         <p>
-          The lead, on {runsOn(about)}
-          {helpers.length === 0
-            ? ", alone."
-            : `, with ${listOf(
-                helpers.map((each) => `${each.name} on ${runsOn(each)}`),
-              )}.`}
+          {listOf(
+            [{ ...about, name: "The lead" }, ...helpers].map((each) =>
+              each.agent === undefined && each.model === undefined
+                ? each.name
+                : `${each.name} on ${runsOn(each)}`,
+            ),
+          )}
+          {helpers.length === 0 && ", alone"}.
         </p>
       </section>
       <section className="part">
