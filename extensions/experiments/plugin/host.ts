@@ -23,49 +23,78 @@ export interface MachineGroup {
   readonly group: string
 }
 
+/** Renting machines. A Nessa from before it rented any has none or not all of these. */
+export interface Compute {
+  listComputeAccounts(): Promise<unknown>
+  listComputePrices(): Promise<unknown>
+  listComputeOffers(params: { readonly cloud: string }): Promise<unknown>
+  getComputeGroup(params: MachineGroup): Promise<unknown>
+  listComputeGroups(params: { readonly cloud: string }): Promise<unknown>
+  startComputeGroup(
+    params: MachineGroup & {
+      readonly size: number
+      readonly shape: string
+      readonly seconds: number
+    },
+  ): Promise<unknown>
+  stopComputeGroup(params: MachineGroup): Promise<unknown>
+}
+
+const computeCalls = [
+  "listComputeAccounts",
+  "listComputePrices",
+  "listComputeOffers",
+  "getComputeGroup",
+  "listComputeGroups",
+  "startComputeGroup",
+  "stopComputeGroup",
+] as const satisfies readonly (keyof Compute)[]
+
+/** The calls that rent machines, when this Nessa has every one of them. */
+export function computeOf({ client }: Pick<Nessa, "client">): Compute | undefined {
+  const { machines } = client
+  return computeCalls.every((call) => machines?.[call] !== undefined)
+    ? (machines as Compute)
+    : undefined
+}
+
+/** Whether this Nessa has its calls by topic. An older one has a client without them. */
+export const isCurrent = ({ client }: { readonly client: object }): boolean =>
+  "sessions" in client
+
 /** The part of `NessaPage` (`@nessa/client` in nessalabs/nessa-agent) used here. */
 export interface Nessa {
   readonly client: {
-    readonly appRecords: {
+    readonly records: {
       list(params?: { readonly after?: RecordCursor }): Promise<unknown>
-      read(params: { readonly key: string }): Promise<{ readonly record?: unknown }>
-      write(params: {
+      get(params: { readonly key: string }): Promise<{ readonly record?: unknown }>
+      set(params: {
         readonly key: string
         readonly json: string
         readonly ifRevision?: number
       }): Promise<{ readonly revision: number }>
       delete(params: { readonly key: string }): Promise<unknown>
     }
-    readonly conversation: {
+    readonly sessions: {
       list(): Promise<unknown>
-      read(conversationId: string): Promise<unknown>
-    }
-    /** Absent in a Nessa from before it rented machines. */
-    readonly compute?: {
-      accounts(): Promise<unknown>
-      prices(): Promise<unknown>
-      offers(params: { readonly cloud: string }): Promise<unknown>
-      group(params: MachineGroup): Promise<unknown>
-      groups(params: { readonly cloud: string }): Promise<unknown>
-      start(
-        params: MachineGroup & {
-          readonly size: number
-          readonly shape: string
-          readonly seconds: number
+      get(params: { readonly conversationId: string }): Promise<unknown>
+      create(chat: NewChat): Promise<unknown>
+      send(
+        message: {
+          readonly conversationId: string
+          readonly executionId: string
+          readonly text: string
+          readonly attachments: []
+          readonly files: []
         },
+        options: { readonly requestId: string },
       ): Promise<unknown>
-      stop(params: MachineGroup): Promise<unknown>
+      stopTurn(turn: {
+        readonly conversationId: string
+        readonly executionId: string
+      }): Promise<unknown>
     }
-    stopThread(
-      conversationId: string,
-      turn: { readonly executionId: string },
-    ): Promise<unknown>
-    createThread(chat: NewChat): Promise<unknown>
-    sendMessage(
-      conversationId: string,
-      text: string,
-      ids: { readonly requestId: string; readonly executionId: string },
-    ): Promise<unknown>
+    readonly machines?: Partial<Compute>
   }
   /** The code a call was refused with, whichever error it rejected with. */
   refusal(cause: unknown): string | undefined

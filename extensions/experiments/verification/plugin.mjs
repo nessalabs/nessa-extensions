@@ -49,30 +49,28 @@ function client() {
     },
     open: (what) => ask("nessa/open", what),
     client: {
-      compute: {
-        accounts: () => call("compute.accounts")({}),
-        prices: () => call("compute.prices")({}),
-        offers: call("compute.offers"),
-        group: call("compute.group"),
-        groups: call("compute.groups"),
-        start: call("compute.start"),
-        stop: call("compute.stop"),
+      machines: {
+        listComputeAccounts: () => call("compute.accounts")({}),
+        listComputePrices: () => call("compute.prices")({}),
+        listComputeOffers: call("compute.offers"),
+        getComputeGroup: call("compute.group"),
+        listComputeGroups: call("compute.groups"),
+        startComputeGroup: call("compute.start"),
+        stopComputeGroup: call("compute.stop"),
       },
-      appRecords: {
+      records: {
         list: call("record.list"),
-        read: call("record.read"),
-        write: call("record.write"),
+        get: call("record.read"),
+        set: call("record.write"),
         delete: call("record.delete"),
       },
-      conversation: {
+      sessions: {
         list: call("conversation.list"),
-        read: (conversationId) => call("conversation.read")({ conversationId }),
+        get: call("conversation.read"),
+        create: call("conversation.create"),
+        send: (params, options) => call("conversation.send")({ ...params, ...options }),
+        stopTurn: call("conversation.stop"),
       },
-      stopThread: (conversationId, turn) =>
-        call("conversation.stop")({ conversationId, ...turn }),
-      createThread: call("conversation.create"),
-      sendMessage: (conversationId, text, ids) =>
-        call("conversation.send")({ conversationId, text, ...ids }),
     },
   }
 }

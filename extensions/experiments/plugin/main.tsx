@@ -2,6 +2,7 @@
 import "../app/csp.ts"
 import { createRoot } from "react-dom/client"
 
+import { isCurrent } from "./host.ts"
 import { PluginApp } from "./plugin-app.tsx"
 import { experimentStore } from "./store.ts"
 import { followTheme } from "./theme.ts"
@@ -13,7 +14,7 @@ const after = (ms: number, run: () => void) => {
 
 const root = document.getElementById("root")
 const { nessa } = window
-if (root !== null && nessa !== undefined) {
+if (root !== null && nessa !== undefined && isCurrent(nessa)) {
   followTheme(nessa, document)
   const clock = { now: () => Date.now(), after }
   const store = experimentStore(nessa, {

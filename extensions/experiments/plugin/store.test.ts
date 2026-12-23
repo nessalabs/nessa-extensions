@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import type { Nessa } from "./host.ts"
+import { computeOf, type Compute, type Nessa } from "./host.ts"
 import { examples } from "./brief.ts"
 import { entries, root, type Limits } from "./notebook.ts"
 import { defaultSettings, settingsOf } from "./settings.ts"
@@ -73,8 +73,8 @@ function nessa(
   const machines = new Set<string>()
   /** Refusals after which nothing was started. */
   const sure = new Set(["compute_no_room", "forbidden"])
-  const compute: NonNullable<Nessa["client"]["compute"]> = {
-    accounts: async () => {
+  const compute: Compute = {
+    listComputeAccounts: async () => {
       await answer("compute.accounts")
       return {
         accounts: [
@@ -83,7 +83,7 @@ function nessa(
         ],
       }
     },
-    prices: async () => {
+    listComputePrices: async () => {
       await answer("compute.prices")
       return {
         checkedOn: "2026-12-23",
@@ -92,19 +92,19 @@ function nessa(
         ],
       }
     },
-    offers: (params) => answer("compute.offers", params),
-    group: async (params) => {
+    listComputeOffers: (params) => answer("compute.offers", params),
+    getComputeGroup: async (params) => {
       await answer("compute.group", params)
       if (!machines.has(params.group)) throw new Refusal("compute_not_found")
       return { ready: true, machines: [{ state: "running" }] }
     },
-    groups: async (params) => {
+    listComputeGroups: async (params) => {
       await answer("compute.groups", params)
       return {
         groups: params.cloud === "boat" ? [...machines].map((group) => ({ group })) : [],
       }
     },
-    start: async (params) => {
+    startComputeGroup: async (params) => {
       machines.add(params.group)
       try {
         await answer("compute.start", params)
@@ -115,7 +115,7 @@ function nessa(
       }
       return { ready: false, machines: [{ state: "starting" }] }
     },
-    stop: async (params) => {
+    stopComputeGroup: async (params) => {
       await answer("compute.stop", params)
       return { stopped: machines.delete(params.group) ? 1 : 0 }
     },
@@ -129,24 +129,22 @@ function nessa(
     refusal: (cause) => (cause instanceof Refusal ? cause.code : undefined),
     open: ({ conversationId }) => answer("open", { conversationId }),
     client: {
-      compute,
-      appRecords: {
+      machines: compute,
+      records: {
         list: (params) => answer("record.list", params),
-        read: (params) =>
+        get: (params) =>
           answer("record.read", params) as Promise<{ readonly record?: unknown }>,
-        write: (params) =>
+        set: (params) =>
           answer("record.write", params) as Promise<{ readonly revision: number }>,
         delete: (params) => answer("record.delete", params),
       },
-      conversation: {
+      sessions: {
         list: () => answer("conversation.list"),
-        read: (conversationId) => answer("conversation.read", { conversationId }),
+        get: (params) => answer("conversation.read", params),
+        create: (params) => answer("conversation.create", params),
+        send: (params, options) => answer("conversation.send", { ...params, ...options }),
+        stopTurn: (params) => answer("conversation.stop", params),
       },
-      stopThread: (conversationId, turn) =>
-        answer("conversation.stop", { conversationId, ...turn }),
-      createThread: (chat) => answer("conversation.create", chat),
-      sendMessage: (conversationId, text, ids) =>
-        answer("conversation.send", { conversationId, text, ...ids }),
     },
   }
   return { host, calls, held, arrived, machines }
@@ -358,7 +356,7 @@ describe("the plugin's store", () => {
     const [entry] = listed(store)
     if (entry === undefined) throw new Error("the experiment is not listed")
     await store.remove(entry)
-    await host.client.appRecords.write({ key: `${root}${id}/runs/1`, json: "{}" })
+    await host.client.records.set({ key: `${root}${id}/runs/1`, json: "{}" })
     for (let turn = 0; turn < 4; turn += 1) {
       await quiet()
       later.at(-1)?.run()
@@ -374,7 +372,7 @@ describe("the plugin's store", () => {
     const { store } = opened(host)
     store.watch()
     const { id } = await store.create(made, defaultSettings)
-    await host.client.appRecords.write({ key: `${root}${id}/notes/1`, json: "{}" })
+    await host.client.records.set({ key: `${root}${id}/notes/1`, json: "{}" })
     await store.save(defaultSettings, 0)
     await quiet()
     const [entry] = listed(store)
@@ -403,19 +401,19 @@ async function underway(
     const code = refused.get(method)
     return typeof code === "function" ? code() : code
   })
-  const { conversation } = fake.host.client
+  const { sessions } = fake.host.client
   const host: Nessa = {
     ...fake.host,
     client: {
       ...fake.host.client,
-      conversation: {
-        ...conversation,
+      sessions: {
+        ...sessions,
         list: async () => {
-          await conversation.list()
+          await sessions.list()
           return { conversations: chats() }
         },
-        read: async (id) => {
-          await conversation.read(id)
+        get: async (chat) => {
+          await sessions.get(chat)
           return {
             messages: [
               { executionId: "done", status: "completed" },
@@ -437,7 +435,7 @@ async function underway(
     return entry
   }
   const say = (key: string, value: unknown) =>
-    host.client.appRecords.write({
+    host.client.records.set({
       key: `${root}${id}/${key}`,
       json: JSON.stringify(value),
     })
@@ -1064,11 +1062,11 @@ describe("an experiment on a rented machine", () => {
     await all.store.approve(all.now())
     await all.store.end(all.now(), "Enough")
     const { ended: _over, machine: _old, ...about } = all.now().about
-    const { compute } = all.host.client
+    const compute = computeOf(all.host)
     if (compute === undefined) throw new Error("nothing to rent with")
-    const { start } = compute
+    const { startComputeGroup: start } = compute
     let answered = () => undefined as void
-    compute.start = async (params) => {
+    compute.startComputeGroup = async (params) => {
       await start(params)
       await new Promise<void>((resolve) => void (answered = resolve))
       throw new Refusal("compute_uncertain")
@@ -1135,10 +1133,10 @@ describe("an experiment on a rented machine", () => {
 
   it("gives back what was being rented when the page was loaded again", async () => {
     const all = await rented()
-    const { compute } = all.host.client
+    const compute = computeOf(all.host)
     if (compute === undefined) throw new Error("nothing to rent with")
-    const { start } = compute
-    compute.start = async (params) => {
+    const { startComputeGroup: start } = compute
+    compute.startComputeGroup = async (params) => {
       await start(params)
       return new Promise(() => undefined)
     }
@@ -1167,15 +1165,15 @@ describe("an experiment on a rented machine", () => {
     await quiet()
     const [entry] = listed(other.store)
     if (entry === undefined) throw new Error("nothing is listed")
-    const { appRecords } = all.host.client
-    const { write } = appRecords
+    const { records } = all.host.client
+    const { set } = records
     let first = true
-    appRecords.write = async (params) => {
+    records.set = async (params) => {
       if (first && params.json.includes('"open":true')) {
         first = false
         await other.store.limit(entry, { minutes: 90 })
       }
-      return write(params)
+      return set(params)
     }
     await all.pass(31)
     await all.pass(1)
@@ -1232,16 +1230,16 @@ describe("an experiment on a rented machine", () => {
     const all = await rented()
     await all.store.approve(all.now())
     await all.store.end(all.now(), "Enough")
-    const { compute } = all.host.client
+    const compute = computeOf(all.host)
     if (compute === undefined) throw new Error("nothing to rent with")
-    const { start } = compute
-    compute.start = async (params) => {
+    const { startComputeGroup: start } = compute
+    compute.startComputeGroup = async (params) => {
       await start(params)
       return new Promise(() => undefined)
     }
     void all.store.resume(all.now(), true)
     await quiet()
-    compute.start = start
+    compute.startComputeGroup = start
     left(all)
     const again = opened(all.host, all.clock)
     again.store.watch()
@@ -1259,10 +1257,10 @@ describe("an experiment on a rented machine", () => {
     await all.store.approve(all.now())
     await all.store.pause(all.now())
     await all.store.giveBack(all.now())
-    const { compute } = all.host.client
+    const compute = computeOf(all.host)
     if (compute === undefined) throw new Error("nothing to rent with")
-    const { start } = compute
-    compute.start = async (params) => {
+    const { startComputeGroup: start } = compute
+    compute.startComputeGroup = async (params) => {
       await start(params)
       return new Promise(() => undefined)
     }
@@ -1313,4 +1311,13 @@ describe("an experiment on a rented machine", () => {
     all.clock.now += 7_200_000 + 300_000
     await all.store.remove(all.now())
   })
+})
+
+it("rents nothing in a Nessa that lacks one of the calls for it, or all", () => {
+  const { host } = nessa()
+  const { machines, ...others } = host.client
+  expect(computeOf(host)).toBe(machines)
+  const { startComputeGroup: _start, ...some } = machines ?? {}
+  expect(computeOf({ client: { ...others, machines: some } })).toBeUndefined()
+  expect(computeOf({ client: others })).toBeUndefined()
 })
