@@ -71,6 +71,8 @@ function nessa(
     }
   }
   const machines = new Set<string>()
+  /** Refusals after which nothing was started. */
+  const sure = new Set(["compute_no_room", "forbidden"])
   const compute: NonNullable<Nessa["client"]["compute"]> = {
     accounts: async () => {
       await answer("compute.accounts")
@@ -104,7 +106,13 @@ function nessa(
     },
     start: async (params) => {
       machines.add(params.group)
-      await answer("compute.start", params)
+      try {
+        await answer("compute.start", params)
+      } catch (cause) {
+        if (cause instanceof Refusal && sure.has(cause.code))
+          machines.delete(params.group)
+        throw cause
+      }
       return { ready: false, machines: [{ state: "starting" }] }
     },
     stop: async (params) => {
@@ -471,6 +479,7 @@ async function underway(
     calls,
     later,
     clock,
+    host: fake.host,
   }
 }
 
@@ -667,13 +676,13 @@ describe("an experiment from its goal to its end", () => {
     await say("runs/1", examples.run)
     refuse("conversation.read", "unavailable")
     await pass(1)
-    expect(now().about.ended).toBeUndefined()
+    expect(now().about.ended?.open).toBe(true)
     expect(store.shown().stuck.get(now().id)).toContain("should have stopped")
     refuse("conversation.read", undefined)
     // The list is asked for what is at work, and, when stopping, for strays.
     refuse("conversation.list", "unavailable")
     await pass(1)
-    expect(store.shown().trouble).toBeDefined()
+    expect(store.shown().stuck.get(now().id)).toContain("should have stopped")
     refuse("conversation.list", undefined)
     await pass(1)
     expect(now().about.ended?.why).toMatch(/1 run/)
@@ -813,10 +822,10 @@ const boat = {
 } as const
 
 describe("an experiment on a rented machine", () => {
-  const rented = async () => {
+  const rented = async (limits: Limits = {}) => {
     const all = await underway({}, () => [])
     await all.store.back(all.now(), "limits")
-    await all.store.plan(all.now(), {}, boat)
+    await all.store.plan(all.now(), limits, boat)
     await all.say("plan", { ...examples.plan, baseline: examples.baseline })
     await all.say("document", examples.document)
     await all.pass(1)
@@ -1054,12 +1063,21 @@ describe("an experiment on a rented machine", () => {
     const all = await rented()
     await all.store.approve(all.now())
     await all.store.end(all.now(), "Enough")
-    const { ended: _over, ...about } = all.now().about
+    const { ended: _over, machine: _old, ...about } = all.now().about
+    const { compute } = all.host.client
+    if (compute === undefined) throw new Error("nothing to rent with")
+    const { start } = compute
+    let answered = () => undefined as void
+    compute.start = async (params) => {
+      await start(params)
+      await new Promise<void>((resolve) => void (answered = resolve))
+      throw new Refusal("compute_uncertain")
+    }
     const going = all.store.resume(all.now(), true)
-    all.refuse("compute.start", "compute_uncertain")
+    await quiet()
     const machine = {
-      ...about.machine,
-      stopped: undefined,
+      cloud: "boat",
+      what: "4 CPUs",
       group: `xp-${all.now().id}-2`,
       number: 2,
       from: all.clock.now,
@@ -1070,7 +1088,8 @@ describe("an experiment on a rented machine", () => {
       machine,
       clock: { spent: 0, since: all.clock.now },
     })
-    await going.catch(() => undefined)
+    answered()
+    await expect(going).rejects.toBeInstanceOf(Failed)
     expect([...all.machines]).toEqual([machine.group])
   })
 
@@ -1083,5 +1102,128 @@ describe("an experiment on a rented machine", () => {
     await expect(all.store.remove(all.now())).rejects.toBeInstanceOf(Failed)
     all.refuse("compute.groups", "forbidden")
     await all.store.remove(all.now())
+  })
+
+  it("looks again for a machine whose start was never answered", async () => {
+    const all = await rented()
+    all.refuse("compute.start", () => {
+      all.machines.clear()
+      return "compute_left_running"
+    })
+    await expect(all.store.approve(all.now())).rejects.toBeInstanceOf(Failed)
+    await expect(all.store.remove(all.now())).rejects.toBeInstanceOf(Failed)
+    all.machines.add(all.now().about.machine?.group ?? "")
+    await all.pass(1)
+    expect(all.machines.size).toBe(0)
+    await expect(all.store.approve(all.now())).rejects.toThrow()
+    await all.pass(4)
+    expect(all.now().about.machine?.stopped).toBe(all.now().about.machine?.from)
+    await all.store.remove(all.now())
+  })
+
+  it("does not take a signed out account for a stop", async () => {
+    const all = await rented()
+    await all.store.approve(all.now())
+    all.refuse("compute.stop", "compute_not_connected")
+    await all.store.end(all.now(), "Enough")
+    expect(all.now().about.ended?.open).toBeUndefined()
+    expect(all.now().about.machine?.stopped).toBeUndefined()
+    all.refuse("compute.stop", undefined)
+    await all.pass(2)
+    expect(all.machines.size).toBe(0)
+  })
+
+  it("gives back what was being rented when the page was loaded again", async () => {
+    const all = await rented()
+    const { compute } = all.host.client
+    if (compute === undefined) throw new Error("nothing to rent with")
+    const { start } = compute
+    compute.start = async (params) => {
+      await start(params)
+      return new Promise(() => undefined)
+    }
+    void all.store.approve(all.now())
+    await quiet()
+    expect(all.machines.size).toBe(1)
+    const again = opened(all.host, all.clock)
+    again.store.watch()
+    await quiet()
+    const now = () => {
+      const [entry] = listed(again.store)
+      if (entry === undefined) throw new Error("nothing is listed")
+      return entry
+    }
+    await again.store.back(now(), "limits")
+    await again.store.plan(now(), {})
+    await again.store.approve(now())
+    expect(all.machines.size).toBe(0)
+  })
+
+  it("stops nothing when a limit was raised before it could say that it is over", async () => {
+    const all = await rented({ minutes: 30 })
+    await all.store.approve(all.now())
+    const other = opened(all.host, all.clock)
+    other.store.watch()
+    await quiet()
+    const [entry] = listed(other.store)
+    if (entry === undefined) throw new Error("nothing is listed")
+    const { appRecords } = all.host.client
+    const { write } = appRecords
+    let first = true
+    appRecords.write = async (params) => {
+      if (first && params.json.includes('"open":true')) {
+        first = false
+        await other.store.limit(entry, { minutes: 90 })
+      }
+      return write(params)
+    }
+    await all.pass(31)
+    await all.pass(1)
+    expect(first).toBe(false)
+    expect(all.now().about.ended).toBeUndefined()
+    expect(all.machines.size).toBe(1)
+  })
+
+  it("keeps the money limit while nobody hears the start, and through a pause", async () => {
+    const unheard = await rented({ money: 0.25 })
+    unheard.refuse("conversation.send", "agent_not_configured")
+    await unheard.store.approve(unheard.now())
+    await unheard.pass(35)
+    expect(unheard.machines.size).toBe(0)
+    expect(unheard.now().about.ended?.why).toContain("is spent")
+    const paused = await rented({ money: 0.25 })
+    await paused.store.approve(paused.now())
+    await paused.store.pause(paused.now())
+    await paused.pass(20)
+    expect(paused.machines.size).toBe(1)
+    await paused.pass(15)
+    expect(paused.machines.size).toBe(0)
+    expect(paused.now().about.ended).toBeUndefined()
+  })
+
+  it("can delete one whose machine it was never let to rent", async () => {
+    const all = await rented()
+    for (const method of ["start", "stop", "group", "groups"])
+      all.refuse(`compute.${method}`, "forbidden")
+    await expect(all.store.approve(all.now())).rejects.toBeInstanceOf(Failed)
+    await all.store.remove(all.now())
+    expect(all.machines.size).toBe(0)
+  })
+
+  it("remembers through a new page that nobody wants a machine", async () => {
+    const all = await rented()
+    await all.store.approve(all.now())
+    await all.store.pause(all.now())
+    await all.store.giveBack(all.now())
+    all.refuse("compute.start", "compute_uncertain")
+    all.refuse("compute.stop", "compute_unavailable")
+    await expect(all.store.resume(all.now(), true)).rejects.toBeInstanceOf(Failed)
+    all.refuse("compute.stop", undefined)
+    const again = opened(all.host, all.clock)
+    all.clock.now += 60_000
+    again.store.watch()
+    await quiet()
+    await quiet()
+    expect(all.machines.size).toBe(0)
   })
 })

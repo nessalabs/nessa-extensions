@@ -15,13 +15,16 @@
  * | A person's step is saved, then its message can't be sent | `about` owes it; it goes out later under the same ids, so the agent hears it once |
  * | The message was sent while another window paused or ended it | What it woke is stopped again |
  * | A limit is used up while the page is open | Its chats are stopped and `about` says why; a run under way has no score |
- * | An automatic stop is refused | It says so, and tries again |
+ * | An automatic stop is refused | `about` says that it is over and still `open`; it says so on the screen, and tries again |
  * | An agent wrote over `about` | It can only be deleted, which stops every chat known to be its own |
  * | Its agents come to rest with work left | The main one is asked to go on, once for each step of progress |
  * | The plan is approved and it needs a machine | `about` names the machine before it is asked for, so it can always be found and given back; the agents are told once it is there |
  * | The machine can't be rented | What may have started is given back, nobody is told to start, and it says why |
  * | It ends, however | The machine is given back; when that fails it is tried again while the page is open, and the machine stops by itself at its time |
  * | The machine stops, or its time is up | The experiment ends, also when its start was never heard; going on rents another, and only once a person said yes to that |
+ * | The start of a machine was never answered | It may still appear, so that there is none counts only two minutes later |
+ * | A machine is given back | `about` says first that it is `dropped`, so no other window sets agents to work on it, and a new page still knows |
+ * | The money is used up while it is paused, or while nobody heard the start | The machine is given back all the same |
  * | A machine's time is up | It counts as given back only once Nessa says that it stopped, and is asked to stop until then |
  * | Two windows start one at once | Only the one that gets to write `about` stops the machine before it; what the other rented is stopped |
  * | It is deleted | Its machines are stopped first, also when an agent wrote over `about` |
@@ -86,7 +89,14 @@ import {
   type Records,
 } from "./records.ts"
 import { settingsKey, type Settings } from "./settings.ts"
-import { chatsOf, experimentOf, limitHit, minutesOf, type Chats } from "./view.ts"
+import {
+  chatsOf,
+  experimentOf,
+  limitHit,
+  moneyHit,
+  minutesOf,
+  type Chats,
+} from "./view.ts"
 
 export type MachineState = "starting" | "ready" | "broken" | "gone"
 
@@ -225,6 +235,17 @@ const noMachines = new Set([
   "compute_not_configured",
   "compute_not_connected",
   "forbidden",
+])
+
+/** What says that nothing was started: anything that may have been left is told by another code. */
+const neverStarted = new Set([
+  ...noMachines,
+  "compute_account_refused",
+  "compute_key_refused",
+  "compute_no_room",
+  "compute_quota",
+  "compute_shape_not_offered",
+  "vault_locked",
 ])
 
 /** How long a chat takes at most to be known here as another experiment's. */
@@ -638,8 +659,14 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     show({ machines })
   }
 
-  /** Gives a machine back, and answers when it stopped, as far as can be told. */
-  const stopMachine = async (held: Pick<Machine, "cloud" | "group" | "until">) => {
+  /**
+   * Gives a machine back, and answers when it stopped, as far as can be told.
+   * One whose start was never answered may still appear, so that there is none
+   * says nothing until it would have.
+   */
+  const stopMachine = async (
+    held: Pick<Machine, "cloud" | "group" | "from" | "until" | "unanswered" | "dropped">,
+  ) => {
     let none: boolean
     try {
       const answer = await inWords(
@@ -647,47 +674,60 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       )
       none = machineStop.safeParse(answer).data?.stopped === 0
     } catch (cause) {
-      // An account is only disconnected once nothing runs on it.
-      if (!refusedWith(cause, new Set(["compute_not_found", "compute_not_connected"])))
+      // An account can be signed out while a machine runs. It is out of reach
+      // then, and ends at its time.
+      const reach = refusedWith(cause, new Set(["compute_not_connected"]))
+      if (
+        !refusedWith(cause, new Set(["compute_not_found"])) &&
+        !(reach && timing.now() >= held.until)
+      )
         throw cause
       none = true
     }
+    const now = timing.now()
+    const since = held.dropped ?? held.from + rentsWithin
+    if (none && held.unanswered === true && now - since <= listedWithin)
+      throw new Failed(
+        "Its start was never answered, so Nessa looks again for two minutes whether it is there.",
+      )
     setMachine(held.group, undefined)
     unused.delete(held.group)
-    const now = timing.now()
-    return { at: none ? Math.min(now, held.until) : now, none }
+    if (!none) return now
+    return held.unanswered === true ? held.from : Math.min(now, held.until)
   }
 
-  /** `about` with its machine given back, or as it was and why it could not be. */
-  const returned = async (id: string, about: About): Promise<About> => {
-    const { machine } = about
-    if (!isOwed(machine)) return about
-    try {
-      const { at } = await stopMachine(machine)
-      return { ...about, machine: { ...machine, stopped: at } }
-    } catch (cause) {
-      stick(id, `Its machine could not be stopped. ${failureText(cause)}`)
-      return about
-    }
-  }
+  const droppedNow = (machine: Machine): Machine => ({
+    ...machine,
+    dropped: machine.dropped ?? timing.now(),
+  })
 
-  /** Rents the machine `kept` asks for. `about` names it before it is asked for. */
-  const rent = async (kept: Kept): Promise<Kept> => {
-    const { id } = kept
-    const { place } = kept.about
-    if (place === undefined) return kept
+  /**
+   * Gives back the machine `kept` names. That it is dropped is written first,
+   * so of two windows only one goes on, and none sets agents to work on it.
+   */
+  const drop = async (kept: Kept): Promise<Kept> => {
+    const { id, about } = kept
+    if (!isOwed(about.machine)) return kept
     const key = `${root}${id}/about`
-    let { revision } = kept
-    let last = kept.about.machine
-    if (isOwed(last)) {
-      // Of two windows only one gets to write, and only that one stops it.
-      revision = await write(key, kept.about, revision)
-      last = { ...last, stopped: (await stopMachine(last)).at }
+    const machine = droppedNow(about.machine)
+    const revision = await write(key, { ...about, machine }, kept.revision)
+    const made: About = {
+      ...about,
+      machine: { ...machine, stopped: await stopMachine(machine) },
     }
+    return { id, about: made, revision: await write(key, made, revision) }
+  }
+
+  /** Rents the machine `asked` asks for. `about` names it before it is asked for. */
+  const rent = async (asked: Kept): Promise<Kept> => {
+    const { id, about: before, revision } = await drop(asked)
+    const { place, machine: last } = before
+    if (place === undefined) return { id, about: before, revision }
+    const key = `${root}${id}/about`
     const from = timing.now()
     const number = (last?.number ?? 0) + 1
     const seconds = Math.max(60, Math.round(place.hours * 3_600))
-    const before = last === undefined ? undefined : costSoFar(last, from)
+    const cost = last === undefined ? undefined : costSoFar(last, from)
     const machine: Machine = {
       cloud: place.cloud,
       group: groupOf(id, number),
@@ -696,15 +736,14 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       from,
       until: from + seconds * 1_000,
       ...(place.rate === undefined ? {} : { rate: place.rate }),
-      ...(before === undefined ? {} : { before }),
+      ...(cost === undefined ? {} : { before: cost }),
     }
-    const about: About = { ...kept.about, machine }
-    revision = await write(key, about, revision)
-    const rented = { id, about, revision }
-    return using(
-      rented,
-      async () => {
-        const group = await inWords(
+    const about: About = { ...before, machine: { ...machine, unanswered: true } }
+    const rented = { id, about, revision: await write(key, about, revision) }
+    return using(rented, async () => {
+      let group: unknown
+      try {
+        group = await inWords(
           compute().start({
             cloud: machine.cloud,
             group: machine.group,
@@ -713,55 +752,61 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
             seconds,
           }),
         )
-        setMachine(machine.group, stateOf(group))
-        return rented
-      },
-      false,
-    )
+      } catch (cause) {
+        if (refusedWith(cause, neverStarted))
+          await write(
+            key,
+            { ...about, machine: { ...machine, stopped: from } },
+            rented.revision,
+          )
+        throw cause
+      }
+      setMachine(machine.group, stateOf(group))
+      return { ...rented, about: { ...about, machine } }
+    })
   }
 
   /** Whether agents were set to work on this machine, as far as can be read. */
   const worksOn = async (id: string, { group }: Machine) => {
     const read = await records.read({ key: `${root}${id}/about` }).catch(() => undefined)
     const now = aboutRead(read?.record)
+    if (now?.machine?.group !== group) return false
     return (
-      now?.machine?.group === group &&
-      now.step === undefined &&
-      now.ended === undefined &&
-      now.clock?.since !== undefined
+      !isOwed(now.machine) ||
+      (now.machine.dropped === undefined &&
+        now.step === undefined &&
+        now.ended === undefined &&
+        now.clock?.since !== undefined)
     )
   }
 
   /**
    * Does what a rented machine is for. When that fails the machine is stopped,
    * and never paid for unseen: `keep` tries again for as long as it takes. Only
-   * when another window set agents to work on it meanwhile, it is theirs.
+   * when it is settled already, or another window set agents to work on it
+   * meanwhile, it is left alone.
    */
   const using = async <Value>(
     { id, about, revision }: Kept,
     begin: () => Promise<Value>,
-    started = true,
   ): Promise<Value> => {
     try {
       return await begin()
     } catch (cause) {
       const { machine } = about
-      if (isOwed(machine) && !(await worksOn(id, machine))) {
-        unused.set(machine.group, machine)
-        try {
-          const { at, none } = await stopMachine(machine)
-          await write(
-            `${root}${id}/about`,
-            {
-              ...about,
-              machine: { ...machine, stopped: none && !started ? machine.from : at },
-            },
-            revision,
-          )
-        } catch (after) {
-          if (unused.has(machine.group))
-            stick(id, `Its machine could not be stopped. ${failureText(after)}`)
+      if (!isOwed(machine) || (await worksOn(id, machine))) throw cause
+      const left = droppedNow(machine)
+      unused.set(machine.group, left)
+      try {
+        await drop({ id, about: { ...about, machine: left }, revision })
+      } catch (after) {
+        if (refusedWith(after, new Set(["app_record_conflict"]))) {
+          // It changed since: what it is now decides, not what it was.
+          if (await worksOn(id, machine)) unused.delete(machine.group)
+          else await stopMachine(left).catch(() => undefined)
         }
+        if (unused.has(machine.group))
+          stick(id, `Its machine could not be stopped yet. ${failureText(after)}`)
       }
       throw cause
     }
@@ -844,24 +889,46 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
 
   const spent = (entry: Entry) => minutesOf(entry, timing.now()) * 60_000
 
-  const end = async (entry: Entry, why: string) => {
-    await halt(entry)
-    await keepAbout(entry, {
-      ...(await returned(entry.id, entry.about)),
+  /** Says that it is over, over the `about` that was read, before anything is stopped. */
+  const close = async (entry: Entry, why: string): Promise<Entry> => {
+    const { machine } = entry.about
+    const about: About = {
+      ...entry.about,
+      ...(isOwed(machine) ? { machine: droppedNow(machine) } : {}),
       clock: { spent: spent(entry) },
-      ended: { at: timing.now(), why },
-    })
+      ended: { at: timing.now(), why, open: true },
+    }
+    return at(entry, { id: entry.id, about, revision: await keepAbout(entry, about) })
   }
 
+  /** Stops the agents of an experiment that is over, then its machine. */
+  const settle = async (entry: Entry) => {
+    const { ended } = entry.about
+    if (ended === undefined) return
+    await halt(entry)
+    const about: About = { ...entry.about, ended: { at: ended.at, why: ended.why } }
+    const revision = await keepAbout(entry, about)
+    try {
+      await drop({ id: entry.id, about, revision })
+    } catch (cause) {
+      stick(entry.id, `Its machine could not be stopped yet. ${failureText(cause)}`)
+    }
+  }
+
+  const end = async (entry: Entry, why: string) => settle(await close(entry, why))
+
   /**
-   * Whether a machine is to be given back: nobody works on its experiment, and
-   * its time is up, or it is left over from one that ended or never began.
+   * Whether a machine is to be given back: that was decided, or nobody works on
+   * its experiment and its time or the money is up, or it is left over from one
+   * that ended, never began, or runs on this computer now.
    */
   const nobodyUses = (entry: Entry, machine: Machine) => {
-    const { ended, step } = entry.about
-    if (unused.has(machine.group)) return true
-    if (underWay(entry) && entry.about.place !== undefined) return false
-    if (timing.now() >= machine.until) return true
+    const { ended, step, place } = entry.about
+    if (machine.dropped !== undefined) return true
+    if (underWay(entry)) return place === undefined
+    if (unused.has(machine.group) || timing.now() >= machine.until) return true
+    if (moneyHit(experimentOf(entry, shown.chats, timing.now())) !== undefined)
+      return true
     return (
       (ended !== undefined || step !== undefined) &&
       ((ended !== undefined && machine.from <= ended.at) ||
@@ -870,10 +937,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
   }
 
   const giveBack = async (entry: Entry) => {
-    const { machine } = entry.about
-    if (!isOwed(machine)) return
-    const { at } = await stopMachine(machine)
-    await keepAbout(entry, { ...entry.about, machine: { ...machine, stopped: at } })
+    await drop(keptOf(entry))
   }
 
   /** Stops what this window rented for an experiment that was deleted or went on without it. */
@@ -890,9 +954,12 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
   /** Stops every machine an experiment may still have, also when its record can't be read. */
   const stopMachinesOf = async (entry: Entry) => {
     const { record } = await inWords(records.read({ key: `${root}${entry.id}/about` }))
-    const kept = record === undefined ? undefined : machineOf(entry.id, record)
-    const machine = kept ?? entry.about.machine
-    if (isOwed(machine)) await stopMachine(machine)
+    const about = aboutRead(record)
+    const revision = z.object({ revision: z.number() }).safeParse(record).data?.revision
+    const machine = machineOf(entry.id, record) ?? entry.about.machine
+    if (!entry.broken && about !== undefined && revision !== undefined)
+      await drop({ id: entry.id, about, revision })
+    else if (isOwed(machine)) await stopMachine(machine)
     if (!entry.broken || nessa.client.compute === undefined) return
     const { compute: held } = nessa.client
     for (const cloud of clouds) {
@@ -904,7 +971,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
         throw cause
       }
       for (const group of groupsOf(entry.id, listed))
-        await stopMachine({ cloud, group, until: timing.now() })
+        await stopMachine({ cloud, group, from: timing.now(), until: timing.now() })
     }
   }
 
@@ -935,12 +1002,11 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
           await alone(entry, () => giveBack(entry))
           stick(id, undefined)
         } catch (cause) {
-          stick(id, `Its machine could not be stopped. ${failureText(cause)}`)
+          stick(id, `Its machine could not be stopped yet. ${failureText(cause)}`)
         }
         continue
       }
-      if (entry.broken || !entry.started || about.ended !== undefined) continue
-      if (paused || busy.has(id)) continue
+      if (entry.broken || !entry.started || busy.has(id)) continue
       const automatic = async (failed: string, act: () => Promise<void>) => {
         try {
           await alone(entry, act)
@@ -950,19 +1016,37 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
           stick(id, `${failed} ${failureText(cause)}`)
         }
       }
+      if (
+        about.ended?.open === true &&
+        timing.now() - (tried.get(id) ?? 0) > restingFor
+      ) {
+        tried.set(id, timing.now())
+        await automatic(
+          "It should have stopped, but its agents could not be.",
+          async () => {
+            await settle(entry)
+          },
+        )
+        continue
+      }
+      if (paused || about.ended !== undefined) continue
       const working = about.step === undefined && about.clock?.since !== undefined
       const lost =
         about.place !== undefined &&
         machine !== undefined &&
         !isLive(machine, timing.now())
-      // A start that was never heard is not sent any more once its machine is gone.
-      if (working && (about.owed?.begins !== true || lost)) {
-        const why =
-          limitHit(experimentOf(entry, shown.chats, timing.now())) ??
-          entry.finish?.text ??
-          (lost || (machine !== undefined && shown.machines.get(machine.group) === "gone")
-            ? "Its machine stopped"
-            : undefined)
+      if (working) {
+        const experiment = experimentOf(entry, shown.chats, timing.now())
+        // Of a start that nobody heard, only its machine costs anything.
+        const unheard = about.owed?.begins === true && !lost
+        const why = unheard
+          ? moneyHit(experiment)
+          : (limitHit(experiment) ??
+            entry.finish?.text ??
+            (lost ||
+            (machine !== undefined && shown.machines.get(machine.group) === "gone")
+              ? "Its machine stopped"
+              : undefined))
         if (why !== undefined) {
           await automatic("It should have stopped, but its agents could not be.", () =>
             end(entry, why),
@@ -1188,7 +1272,10 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
         const text =
           unheard && machine !== undefined
             ? `${remachined(start.text, machine)}\n\n${relimited(limits)}`
-            : continuing(limits, renews ? machine : undefined)
+            : continuing(
+                limits,
+                renews || machine?.unanswered === true ? machine : undefined,
+              )
         const { owed: _start, ...without } = kept.about
         const from = start === undefined ? kept : { ...kept, about: without }
         const go = () =>
@@ -1212,12 +1299,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     remove: async (entry) => {
       await alone(entry, async () => {
         // Said to be over first, so that no window asks its agents to go on.
-        if (underWay(entry))
-          await keepAbout(entry, {
-            ...entry.about,
-            clock: { spent: spent(entry) },
-            ended: { at: timing.now(), why: "It is being deleted." },
-          })
+        if (underWay(entry)) await close(entry, "It is being deleted.")
         await halt(entry)
         await stopMachinesOf(entry)
         for (const key of entry.keys) await inWords(records.delete({ key }))

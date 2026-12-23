@@ -127,7 +127,10 @@ export const about = z.strictObject({
   clock: z
     .strictObject({ spent: value.nonnegative(), since: instant.exactOptional() })
     .exactOptional(),
-  ended: z.strictObject({ at: instant, why: text }).exactOptional(),
+  /** Its agents are still to be stopped while it is `open`. */
+  ended: z
+    .strictObject({ at: instant, why: text, open: z.literal(true).exactOptional() })
+    .exactOptional(),
   /** How far it was when the page last asked the agents to go on: `reachOf`. */
   nudged: count.exactOptional(),
   owed: owed.exactOptional(),
