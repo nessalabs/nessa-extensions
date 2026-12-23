@@ -81,6 +81,7 @@ plugin/           Experiments as a Nessa plugin, on the client Nessa gives the p
   settings.ts     the plugin's settings record, and the agents Nessa can run
   chats.ts        what Nessa says of the plugin's chats: which are at work
   view.ts         an experiment as the screens show it: verdicts, limits, who does what
+  shelf.ts        which experiments the first screen shows, by words, group and order
   host.ts         what it uses of Nessa's client, and refusals in words
   theme.ts        Nessa's theme and tokens, followed
   store.ts        reads what changed, does what a person asks, and keeps the limits

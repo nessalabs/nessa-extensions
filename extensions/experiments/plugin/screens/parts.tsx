@@ -28,6 +28,9 @@ const paths = {
   send: "M8 13V3m-4 4 4-4 4 4",
   close: "m4 4 8 8m0-8-8 8",
   find: "M7 2.8a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4zm3.1 7.3 3.1 3.1",
+  ask: "M2.8 3.2h10.4v7.3H8l-3 2.6v-2.6H2.8z",
+  grid: "M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM9 9h4v4H9z",
+  list: "M3 4h10M3 8h10M3 12h10",
   settings:
     "M8 5.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4zM8 1.8v1.8m0 8.8v1.8M1.8 8h1.8m8.8 0h1.8M3.6 3.6l1.3 1.3m6.2 6.2 1.3 1.3m0-8.8-1.3 1.3m-6.2 6.2-1.3 1.3",
 } as const
@@ -195,6 +198,8 @@ export function Pill<Id extends string>({
     readonly id: Id
     readonly name: string
     readonly count?: number
+    /** Whether it is the person's turn there. */
+    readonly calls?: boolean
   }[]
   readonly value: Id
   readonly onChange: (id: Id) => void
@@ -250,6 +255,7 @@ export function Pill<Id extends string>({
               : { "aria-pressed": on })}
             onClick={() => onChange(each.id)}
           >
+            {each.calls === true ? <s aria-hidden="true" /> : null}
             {each.name}
             {each.count === undefined ? null : <b className="num">{each.count}</b>}
           </button>

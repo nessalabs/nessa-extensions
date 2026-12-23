@@ -20,8 +20,12 @@ const settings = z.strictObject({
   runs: number.int().min(1).max(1_000),
   /** Said to every experiment's agent. */
   instructions: z.string(),
+  /** How the first screen shows the experiments: as cards when absent. */
+  layout: z.enum(["grid", "list"]).exactOptional(),
 })
 export type Settings = z.output<typeof settings>
+
+export type Layout = NonNullable<Settings["layout"]>
 
 export const defaultSettings: Settings = { runs: 20, instructions: "" }
 

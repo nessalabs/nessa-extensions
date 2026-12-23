@@ -7,6 +7,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react"
@@ -18,7 +19,8 @@ import { Back } from "./screens/parts.tsx"
 import type { Inside, Place } from "./screens/place.ts"
 import { SettingsScreen } from "./screens/settings.tsx"
 import { NewScreen, SetupScreen } from "./screens/setup.tsx"
-import { settingsKey, settingsOf } from "./settings.ts"
+import { settingsKey, settingsOf, type Layout } from "./settings.ts"
+import { firstShelf } from "./shelf.ts"
 import type { Store } from "./store.ts"
 import { experimentOf } from "./view.ts"
 import "./look.css"
@@ -73,6 +75,10 @@ export function PluginApp({
   const place: Place = trail.at(-1) ?? { at: "list" }
   /** Why a new experiment's agent was not told, by the experiment. */
   const [untold, setUntold] = useState<ReadonlyMap<string, string>>(new Map())
+  const [shelf, setShelf] = useState(firstShelf)
+  /** The layout picked here, shown at once and kept with the settings. */
+  const [picked, setPicked] = useState<Layout | undefined>()
+  const keeping = useRef(Promise.resolve())
   const experiments = useMemo(
     () =>
       records === undefined
@@ -95,6 +101,21 @@ export function PluginApp({
   const to = (next: Place) => setTrail((held) => [...held.slice(-30), next])
   const toList = () => setTrail([{ at: "list" }])
   const back = () => setTrail((held) => (held.length > 1 ? held.slice(0, -1) : held))
+  const pick = (layout: Layout) => {
+    setPicked(layout)
+    // One after the other, each over what is there then. One that can't be
+    // kept is still shown here; only the next visit starts from the old one.
+    keeping.current = keeping.current
+      .then(async () => {
+        const held = store.shown().records
+        if (held === undefined) return
+        await store.save(
+          { ...settingsOf(held), layout },
+          held.get(settingsKey)?.revision ?? 0,
+        )
+      })
+      .catch(() => undefined)
+  }
   const spot = JSON.stringify(place)
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
@@ -197,6 +218,11 @@ export function PluginApp({
         return (
           <ListScreen
             experiments={experiments}
+            now={now}
+            state={shelf}
+            layout={picked ?? settings.layout ?? "grid"}
+            onState={setShelf}
+            onLayout={pick}
             onOpen={(id) => to({ at: "experiment", id, inside: { at: "overview" } })}
             onNew={() => to({ at: "new" })}
             onSettings={() => to({ at: "settings" })}

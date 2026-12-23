@@ -31,7 +31,12 @@ export function SettingsScreen({
   const save = useAction(async () => {
     setFrom(
       await onSave(
-        { runs: limit, instructions, ...(agent === "" ? {} : { agent }) },
+        {
+          runs: limit,
+          instructions,
+          ...(agent === "" ? {} : { agent }),
+          ...(settings.layout === undefined ? {} : { layout: settings.layout }),
+        },
         from,
       ),
     )
