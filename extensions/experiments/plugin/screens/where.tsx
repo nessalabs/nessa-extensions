@@ -111,9 +111,11 @@ export function pickedOf(
           ? `${cloudNames[shape.cloud]} has none of these free right now.`
           : !(count > 0)
             ? "Say for how long to rent it."
-            : count > longest[shape.cloud]
-              ? `${cloudNames[shape.cloud]} rents a machine for ${duration(longest[shape.cloud] * 60)} at most.`
-              : undefined
+            : count * 60 < 1
+              ? "Rent it for a minute or more."
+              : count > longest[shape.cloud]
+                ? `${cloudNames[shape.cloud]} rents a machine for ${duration(longest[shape.cloud] * 60)} at most.`
+                : undefined
   return {
     kind,
     shape,
@@ -280,6 +282,11 @@ export function WherePicker({
             ? "The lead will suggest a place once it has read the goal."
             : ""}
       </p>
+      {trouble === undefined ? null : (
+        <p className="trouble" role="alert">
+          {trouble}
+        </p>
+      )}
       <div className="where" role="radiogroup" aria-label="Where it runs">
         <Option
           name="This computer"

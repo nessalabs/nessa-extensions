@@ -158,6 +158,13 @@ export function machineText(machine: Machine): string {
 Do the work on a rented machine, not on this computer: cloud "${machine.cloud}", group "${machine.group}" (${machine.what}). It is new and empty, and it is erased when it stops, at ${new Date(machine.until).toISOString().slice(0, 16)}Z at the latest. Use the tools of nessa-machines: machine_status until it is ready (it takes a minute or more), send_file_to_machine, run_on_machine for what is quick, machine_job for the rest. Edit here, copy there, measure there, and bring back what matters as output before it stops. It can reach the internet and has none of the person's accounts: never put a password or key on it. Helpers share it, each in a folder of their own. If the tools refuse, say so in a question and end your turn: never fall back to this computer.`
 }
 
+/** `said` with this machine in place of the one it names, or added when it names none. */
+export function remachined(said: string, machine: Machine): string {
+  const block = /## The machine\n[^\n]*/
+  const words = machineText(machine)
+  return block.test(said) ? said.replace(block, () => words) : `${words}\n\n${said}`
+}
+
 /** Asks for the plan a person reads, once the helpers and the limits are chosen. */
 export function planning(id: string, about: About, limits: Limits): string {
   const at = `${root}${id}`
@@ -203,7 +210,13 @@ ${writing} Times come from \`date -u +%Y-%m-%dT%H:%M:%SZ\`. Leave out a field yo
 
 Key ${at}/runs/1, then /runs/2 and so on:
 ${show(examples.run)}
-outcome is "running" (no score, no settledAt; add "progress":{"done":40,"total":400} as it goes), "kept" or "rejected". "parent":1 names the run it builds on; leave it out for the start. "money" is what the run cost in dollars, only when a bill or a tool said so. diff holds the lines that matter, at most 40. Optional: "parts":{"Refunds":71} breaks the score down, also in the baseline; "moved":[{"title","move":"fixed" or "broken","before","after"}] lists cases that changed; "settings":{"batch":"32"} when runs differ by settings; "curve":[[step,value]] with "curve":{"x":"Step","y":"Loss"} in the plan.
+outcome is "running" (no score, no settledAt; add "progress":{"done":40,"total":400} as it goes), "kept" or "rejected". "parent":1 names the run it builds on; leave it out for the start. "money" is what the run cost in dollars, only when a bill or a tool said so${
+      machine === undefined
+        ? ""
+        : machine.rate === undefined
+          ? ", the rented machine's share included"
+          : ", and without the rented machine, which is counted already"
+    }. diff holds the lines that matter, at most 40. Optional: "parts":{"Refunds":71} breaks the score down, also in the baseline; "moved":[{"title","move":"fixed" or "broken","before","after"}] lists cases that changed; "settings":{"batch":"32"} when runs differ by settings; "curve":[[step,value]] with "curve":{"x":"Step","y":"Loss"} in the plan.
 
 Key ${at}/agents/wren, one for each agent, you included as /agents/lead:
 ${show(examples.agent)}

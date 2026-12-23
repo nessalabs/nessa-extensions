@@ -132,7 +132,7 @@ export function ExperimentScreen({
   const [asking, setAsking] = useState<"end" | "remove" | "rent" | undefined>()
   const chat = useAction(() => store.openChat(about.chat))
   const pause = useAction(() => store.pause(entry))
-  const resume = useAction(() => store.resume(entry))
+  const resume = useAction(() => store.resume(entry, false))
   /** Going on needs a new machine, which costs money: that is asked first. */
   const rents = about.place !== undefined && experiment.machine?.live !== true
   const goOn = () => (rents ? setAsking("rent") : void resume.run())
@@ -308,7 +308,7 @@ export function ExperimentScreen({
             no="Not now"
             loses={false}
             onYes={async () => {
-              await store.resume(entry)
+              await store.resume(entry, true)
               setAsking(undefined)
             }}
             onNo={() => setAsking(undefined)}
@@ -325,7 +325,9 @@ export function ExperimentScreen({
         )}
         <Halted
           experiment={experiment}
-          onResume={rents ? async () => setAsking("rent") : () => store.resume(entry)}
+          onResume={
+            rents ? async () => setAsking("rent") : () => store.resume(entry, false)
+          }
         />
       </div>
       {state === "broken" ? null : tab === "agents" ? (
@@ -353,7 +355,7 @@ export function ExperimentScreen({
           experiment={experiment}
           now={now}
           go={go}
-          machineState={store.shown().machines.get(entry.id)}
+          machineState={store.shown().machines.get(about.machine?.group ?? "")}
           onGiveBack={() => store.giveBack(entry)}
           onSuggest={(text) => store.suggest(entry, text)}
           onLimit={(next) => store.limit(entry, next)}

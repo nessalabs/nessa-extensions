@@ -620,7 +620,9 @@ function rentedOf(held: Machine | undefined, now: number): Rented | undefined {
 export function limitHit(experiment: Experiment): string | undefined {
   return (
     experiment.stops.find((stop) => stop.share >= 1)?.why ??
-    (experiment.machine?.over === true ? "The time of its machine is up" : undefined)
+    (experiment.entry.about.place !== undefined && experiment.machine?.over === true
+      ? "The time of its machine is up"
+      : undefined)
   )
 }
 

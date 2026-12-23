@@ -46,6 +46,7 @@ export interface Nessa {
       prices(): Promise<unknown>
       offers(params: { readonly cloud: string }): Promise<unknown>
       group(params: MachineGroup): Promise<unknown>
+      groups(params: { readonly cloud: string }): Promise<unknown>
       start(
         params: MachineGroup & {
           readonly size: number

@@ -54,6 +54,7 @@ function client() {
         prices: () => call("compute.prices")({}),
         offers: call("compute.offers"),
         group: call("compute.group"),
+        groups: call("compute.groups"),
         start: call("compute.start"),
         stop: call("compute.stop"),
       },
