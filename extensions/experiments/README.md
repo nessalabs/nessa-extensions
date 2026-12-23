@@ -254,7 +254,7 @@ changed or measured before the plan is approved.
   the lead failed; the page keeps trying while it is open, and Nessa or the
   provider ends it at its time. Pausing keeps it, says what it costs, and offers
   to stop it. Going on afterwards rents a new one, after asking. The lead gets
-  the machine's name, never an account or a key (`machines.ts`, `store.ts`).
+  the machine's name, never an account or a key (`machines.ts`, `store.ts`). It counts as given back only once Nessa says that it stopped, another is rented only when the person says yes to that, and deleting an experiment stops every machine that carries its name.
 - **A step is kept, then told.** `about` holds what an agent is still to be told,
   under ids of its own, until Nessa has taken it. A step that can't be saved
   tells nobody; one that is saved is told later when it can't be told now. A
