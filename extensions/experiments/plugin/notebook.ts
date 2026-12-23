@@ -1,39 +1,28 @@
 /**
- * An experiment as its records say it: the plan, the runs, the notes and the
- * agents, each a record of its own, so an agent adds a run by writing one
- * small record and two agents never write the same one.
+ * An experiment as its records say it. Every record has one writer, so the
+ * page and the agents never write over each other.
  *
- *   experiments/<id>/about        the page: title, goal, its chat
- *   experiments/<id>/plan         the main agent: metric, baseline, areas
- *   experiments/<id>/runs/<n>     one run, numbered by its key
- *   experiments/<id>/agents/<id>  who is working, and on what
- *   experiments/<id>/notes/<n>    something worth saying
+ *   experiments/<id>/about          the page: goal, helpers, limits, where it stands
+ *   experiments/<id>/questions/<n>  an agent: what it needs to know
+ *   experiments/<id>/answers/<n>    the page: the person's answer, by the question's number
+ *   experiments/<id>/document       the main agent: the plan a person reads and approves
+ *   experiments/<id>/plan           the main agent: the metric, its start, its goal, its limits
+ *   experiments/<id>/agents/<id>    who is working, and on what
+ *   experiments/<id>/runs/<n>       one change that was tried, numbered by its key
+ *   experiments/<id>/pieces/<id>    a small page that draws what a run did
+ *   experiments/<id>/notes/<n>      something worth knowing
+ *   experiments/<id>/said/<n>       the page: what the person told an agent
+ *   experiments/<id>/finish         the main agent: it is done, and why
  *
- * The agent's shapes are smaller than the model's: what the page can fill in
- * (ids, verdicts, one split, a hue and a glyph for an area) it does here, and
- * `validateExperiment` still decides whether the whole is an experiment. A
- * record that breaks a rule is left out and named in `problems`; the rest is
- * shown. The best runs are the kept ones in the order they settled: the
- * verdict is the main agent's, and it is written once.
+ * What an agent writes is read one record at a time. One that breaks a rule is
+ * left out and named in `problems`; the rest is shown. A field nobody asked
+ * for is ignored.
  */
 import { z } from "zod/v4"
 
 import { limit, metric as metricShape } from "../model/definition.ts"
-import {
-  cases,
-  changedFile,
-  measures,
-  progress,
-  refuseProto,
-  score,
-} from "../model/experiment.ts"
-import {
-  validateExperiment,
-  type Experiment,
-  type ExperimentInput,
-  type Problem,
-} from "../model/index.ts"
-import { id, instant, number, text, tone, value } from "../model/values.ts"
+import { changedFile, measures, progress, refuseProto } from "../model/experiment.ts"
+import { count, id, instant, number, text, tone, value } from "../model/values.ts"
 import type { HeldRecord, Records } from "./records.ts"
 
 export const root = "experiments/"
@@ -46,15 +35,61 @@ const time = z
   ])
   .pipe(instant)
 
-/** A score as a number, or with the half-width of its interval. */
-const scoreWritten = z.union([value.transform((mean) => ({ mean })), score])
+/** A score as a number, or with how far luck moves it. */
+const score = z.union([
+  value.transform((mean) => ({ mean })),
+  z.object({ mean: value, interval: value.nonnegative().exactOptional() }),
+])
 
-const scoresWritten = z
-  .custom<Readonly<Record<string, z.input<typeof scoreWritten>>>>()
+/** Numbers by the name a person reads. */
+const parts = z
+  .custom<Readonly<Record<string, number>>>()
   .superRefine(refuseProto)
-  .pipe(z.record(id, scoreWritten))
+  .pipe(z.record(text, value))
+const settings = z
+  .custom<Readonly<Record<string, string | number>>>()
+  .superRefine(refuseProto)
+  .pipe(z.record(text, z.union([z.string(), number])))
 
-/** What the page writes when an experiment is made. */
+const money = value.nonnegative()
+
+/** One helper a person picked, and what runs it. */
+export const helper = z.strictObject({
+  name: text,
+  agent: text.exactOptional(),
+  model: text.exactOptional(),
+})
+export type Helper = z.output<typeof helper>
+
+/** When an experiment stops by itself: whichever comes first, or never. */
+export const limits = z.strictObject({
+  /** Stop once the goal the plan names is reached. */
+  goal: z.boolean().exactOptional(),
+  money: value.positive().exactOptional(),
+  minutes: value.positive().exactOptional(),
+  runs: number.int().min(1).exactOptional(),
+})
+export type Limits = z.output<typeof limits>
+
+/** Where making it stands. Gone once the plan is approved. */
+export const setupStep = z.enum(["team", "limits", "plan"])
+export type SetupStep = z.output<typeof setupStep>
+
+/** A message an agent is still to be given. It is kept before it is sent, so it is never lost. */
+const owed = z.strictObject({
+  chat: text,
+  text,
+  /** The ids it is sent with, however often. */
+  send: text,
+  execution: text,
+  /** Work starts with it, and so does the time. */
+  begins: z.boolean(),
+  /** What is written down once it is heard, by its key in the experiment. */
+  records: z.array(z.strictObject({ key: text, value: z.json() })),
+})
+export type Owed = z.output<typeof owed>
+
+/** What the page keeps of an experiment. */
 export const about = z.strictObject({
   title: text,
   goal: text,
@@ -63,76 +98,166 @@ export const about = z.strictObject({
   /** The ids its first message is sent with, so a retry sends the same one. */
   requests: z.strictObject({ send: text, execution: text }),
   folder: text.exactOptional(),
+  /** What must not get worse. */
+  keep: text.exactOptional(),
+  /** What leads it; Nessa's default when absent. */
+  agent: text.exactOptional(),
+  model: text.exactOptional(),
+  helpers: z.array(helper).max(8).exactOptional(),
+  limits: limits.exactOptional(),
+  /** The number of runs, as an experiment made before `limits` says it. */
   runs: number.int().min(1).exactOptional(),
   /** Whether its agent has been given the experiment. */
   started: z.boolean(),
+  step: setupStep.exactOptional(),
+  approvedAt: instant.exactOptional(),
+  /** The time worked before now, and since when it works. Paused without `since`. */
+  clock: z
+    .strictObject({ spent: value.nonnegative(), since: instant.exactOptional() })
+    .exactOptional(),
+  ended: z.strictObject({ at: instant, why: text }).exactOptional(),
+  /** How far it was when the page last asked the agents to go on: `reachOf`. */
+  nudged: count.exactOptional(),
+  owed: owed.exactOptional(),
 })
 export type About = z.output<typeof about>
 
 const metricWritten = metricShape
   .unwrap()
+  .strip()
   .partial({ id: true, unit: true, decimals: true })
 
-const plan = z.strictObject({
+const plan = z.object({
   metric: metricWritten,
+  /** What reaching the goal means, in the metric. */
+  target: value.exactOptional(),
   /** Where the metric starts, before any change. */
   baseline: z
-    .strictObject({
-      score: scoreWritten.exactOptional(),
-      scores: scoresWritten.exactOptional(),
+    .object({
+      score: score.exactOptional(),
       measures: measures.exactOptional(),
+      parts: parts.exactOptional(),
+      saw: z.json().exactOptional(),
     })
     .exactOptional(),
-  /** What each run is scored on, when that is more than one set. The climb follows the first. */
-  splits: z
-    .array(z.strictObject({ id, label: text }))
-    .min(1)
-    .exactOptional(),
   guardrails: z
-    .array(z.strictObject({ id, metric: metricWritten, limit }))
+    .array(z.object({ id, metric: metricWritten, limit: limit.unwrap().strip() }))
     .exactOptional(),
+  /** What luck alone moves the metric by. */
   noise: value.nonnegative().exactOptional(),
-  reference: z.strictObject({ value, label: text }).exactOptional(),
-  caseNoun: z.strictObject({ one: text, other: text }).exactOptional(),
-  areas: z.array(z.strictObject({ id, name: text })).exactOptional(),
+  /** What it is measured on. */
+  measuredOn: text.exactOptional(),
+  areas: z
+    .array(z.object({ id, name: text, idea: text.exactOptional() }))
+    .exactOptional(),
+  /** What `parts` breaks the metric into: "topic", "step". */
+  partsBy: text.exactOptional(),
+  /** What a run's `curve` shows. */
+  curve: z.object({ x: text, y: text }).exactOptional(),
 })
+export type Plan = z.output<typeof plan>
 
-const run = z.strictObject({
-  outcome: z.enum(["running", "kept", "rejected"]),
-  summary: text,
-  reason: text.exactOptional(),
-  startedAt: time,
-  settledAt: time.exactOptional(),
-  /** The run it was built on; the baseline when absent. */
-  parent: number.int().min(1).exactOptional(),
-  score: scoreWritten.exactOptional(),
-  scores: scoresWritten.exactOptional(),
-  measures: measures.exactOptional(),
-  area: id.exactOptional(),
-  agent: id.exactOptional(),
-  progress: progress.exactOptional(),
-  cases: cases.exactOptional(),
-  files: z.array(changedFile).exactOptional(),
-})
+const run = z
+  .object({
+    outcome: z.enum(["running", "kept", "rejected", "stopped"]),
+    summary: text,
+    reason: text.exactOptional(),
+    startedAt: time,
+    settledAt: time.exactOptional(),
+    /** The run it was built on; the start when absent. */
+    parent: number.int().min(1).exactOptional(),
+    score: score.exactOptional(),
+    measures: measures.exactOptional(),
+    parts: parts.exactOptional(),
+    settings: settings.exactOptional(),
+    curve: z
+      .array(z.tuple([value, value]))
+      .max(400)
+      .exactOptional(),
+    area: id.exactOptional(),
+    agent: id.exactOptional(),
+    progress: progress.exactOptional(),
+    money: money.exactOptional(),
+    files: z.array(changedFile.unwrap().strip()).exactOptional(),
+    diff: z.string().exactOptional(),
+    /** Cases it changed the outcome of. */
+    moved: z
+      .array(
+        z.object({
+          title: text,
+          move: z.enum(["fixed", "broken"]),
+          before: z.string().exactOptional(),
+          after: z.string().exactOptional(),
+        }),
+      )
+      .exactOptional(),
+    /** What a piece draws this run from. */
+    saw: z.json().exactOptional(),
+  })
+  .refine((each) => !decided(each.outcome) || each.score !== undefined, {
+    error: "a run that was kept or rejected has a score",
+    path: ["score"],
+  })
+export type WrittenRun = z.output<typeof run>
 
-const agent = z.strictObject({
+function decided(outcome: "running" | "kept" | "rejected" | "stopped"): boolean {
+  return outcome === "kept" || outcome === "rejected"
+}
+
+const agent = z.object({
   name: text,
   brief: text,
   since: time,
   area: id.exactOptional(),
   model: text.exactOptional(),
-  /** The run it is evaluating, or else what it is doing. */
+  /** The run it is measuring, or else what it is doing. */
   run: number.int().min(1).exactOptional(),
   doing: z.enum(["drafting", "diagnosing", "resting"]).exactOptional(),
   note: text.exactOptional(),
+  /** Its chat, when it is not the main agent's. */
+  chat: text.exactOptional(),
 })
+export type WrittenAgent = z.output<typeof agent>
 
-const note = z.strictObject({
+const note = z.object({
   text,
+  title: text.exactOptional(),
   at: time,
   tone: tone.exactOptional(),
   run: number.int().min(1).exactOptional(),
 })
+export type Note = z.output<typeof note>
+
+const question = z.object({
+  text,
+  why: text.exactOptional(),
+  options: z.array(text).max(6).exactOptional(),
+  by: text.exactOptional(),
+})
+export type Question = z.output<typeof question> & {
+  readonly number: number
+  readonly chat: string | undefined
+  readonly revision: number
+}
+
+/** `asked` is the revision of the question it answers: one written anew is asked anew. */
+const answer = z.strictObject({ text, at: instant, asked: count })
+
+const document = z.object({
+  parts: z.array(z.object({ title: text, text })).min(1),
+  tries: z
+    .array(z.object({ name: text, text: text.exactOptional(), by: text.exactOptional() }))
+    .exactOptional(),
+})
+export type Document = z.output<typeof document>
+
+const piece = z.object({ name: text, html: text, by: text.exactOptional() })
+export type Piece = z.output<typeof piece> & { readonly id: string }
+
+const said = z.strictObject({ text, at: instant, to: text })
+export type Said = z.output<typeof said>
+
+const finish = z.object({ text, at: time })
 
 /** A record that is not shown, and why. */
 export interface RecordProblem {
@@ -140,7 +265,7 @@ export interface RecordProblem {
   readonly message: string
 }
 
-/** One experiment as the list and its page read it. */
+/** One experiment as its records say it. */
 export interface Entry {
   readonly id: string
   readonly about: About
@@ -149,29 +274,54 @@ export interface Entry {
   readonly broken: boolean
   /** Its agent has it: the page said so, or the agent has written something. */
   readonly started: boolean
-  /** The newest revision among its records. */
-  readonly revision: number
+  /** The newest revision among what its agents wrote. */
+  readonly written: number
   /** The keys of everything it keeps, for deleting it. `about` is last. */
   readonly keys: readonly string[]
-  /** The experiment, once its plan is written and holds. */
-  readonly experiment: Experiment | undefined
+  readonly questions: readonly Question[]
+  readonly answers: ReadonlyMap<number, string>
+  readonly document: Document | undefined
+  readonly documentRevision: number
+  readonly plan: Plan | undefined
+  readonly runs: ReadonlyMap<number, WrittenRun>
+  readonly agents: ReadonlyMap<string, WrittenAgent>
+  /** The chats its records were written from. */
+  readonly writers: readonly string[]
+  readonly pieces: readonly Piece[]
+  readonly notes: readonly Note[]
+  readonly said: readonly Said[]
+  readonly finish: z.output<typeof finish> | undefined
   readonly problems: readonly RecordProblem[]
   /** The newest revision among the records that are not shown, or 0. */
   readonly problemsRevision: number
 }
 
-const verdicts = [
-  { id: "kept", label: "Kept", tone: "good", outcome: "kept" },
-  { id: "rejected", label: "Not kept", tone: "neutral", outcome: "rejected" },
-  { id: "running", label: "Running", tone: "active", outcome: "pending" },
-] as const
+/** The questions nobody has answered yet, oldest first. */
+export function unanswered(entry: Entry): readonly Question[] {
+  return entry.questions.filter((each) => !entry.answers.has(each.number))
+}
 
-const everything = "all"
-const baselineId = "baseline"
-const glyph = "M3 3h10v10H3z"
-const hues = [1, 2, 3, 4, 5] as const
+/** How far it is, counted so that going on without a result is told from progress. */
+export function reachOf(entry: Entry): number {
+  const settled = [...entry.runs.values()].filter((each) => each.settledAt !== undefined)
+  return settled.length + (entry.plan?.baseline?.score === undefined ? 0 : 1)
+}
 
-const runId = (at: number) => `run-${at}`
+/** The limits a person set. */
+export function limitsOf(made: About): Limits {
+  return made.limits ?? (made.runs === undefined ? {} : { runs: made.runs })
+}
+
+/** `about` in what `record.read` answers, when it can be read. */
+export function aboutRead(record: unknown): About | undefined {
+  const held = z.object({ json: z.string() }).safeParse(record)
+  if (!held.success) return undefined
+  try {
+    return about.safeParse(JSON.parse(held.data.json)).data
+  } catch {
+    return undefined
+  }
+}
 
 function wrong(error: z.ZodError): string {
   return error.issues
@@ -184,238 +334,10 @@ function wrong(error: z.ZodError): string {
     .join("; ")
 }
 
-/** `written` with a metric's plain fields filled in. */
-function metricOf(written: z.output<typeof metricWritten>, fallbackId: string) {
-  return {
-    ...written,
-    id: written.id ?? fallbackId,
-    unit: written.unit ?? "",
-    decimals: written.decimals ?? 1,
-  }
-}
-
-function scoresOf(
-  written: {
-    readonly score?: z.output<typeof scoreWritten>
-    readonly scores?: Readonly<Record<string, z.output<typeof scoreWritten>>>
-  },
-  primary: string,
-) {
-  return {
-    ...written.scores,
-    ...(written.score === undefined ? {} : { [primary]: written.score }),
-  }
-}
-
-/**
- * `{ [field]: named }` when `named` is there to name. Records arrive one at a
- * time and in any order, so a run may name an agent that is not written yet:
- * it is shown without one until it is.
- */
-function known<Field extends string>(
-  field: Field,
-  named: string | undefined,
-  there: ReadonlySet<string>,
-): Partial<Record<Field, string>> {
-  return named !== undefined && there.has(named)
-    ? ({ [field]: named } as Record<Field, string>)
-    : {}
-}
-
 /** The whole number a key ends in, from 1. */
 function numbered(name: string): number | undefined {
   return /^[1-9][0-9]{0,8}$/.test(name) ? Number(name) : undefined
 }
-
-interface Part<Value> {
-  readonly key: string
-  readonly value: Value
-}
-
-/** Reads each of `records` with `shape`; what does not fit goes to `problems`. */
-function readParts<Shape extends z.ZodType>(
-  records: readonly HeldRecord[],
-  shape: Shape,
-  problems: RecordProblem[],
-): Part<z.output<Shape>>[] {
-  return records.flatMap((record) => {
-    const read = shape.safeParse(record.value)
-    if (read.success) return [{ key: record.key, value: read.data }]
-    problems.push({ key: record.key, message: wrong(read.error) })
-    return []
-  })
-}
-
-function nameOf(key: string): string {
-  return key.slice(key.lastIndexOf("/") + 1)
-}
-
-/**
- * The experiment the records make. What breaks a rule is taken out and the
- * rest is checked again, so one bad record hides itself and what was built
- * on it, never the experiment. O(rounds × records); a round takes out every
- * run built on one it takes out, so a long chain is one round.
- */
-function composed(
-  experimentId: string,
-  made: About,
-  planned: z.output<typeof plan>,
-  parts: {
-    runs: Part<z.output<typeof run>>[]
-    agents: Part<z.output<typeof agent>>[]
-    notes: Part<z.output<typeof note>>[]
-  },
-  planKey: string,
-  problems: RecordProblem[],
-): Experiment | undefined {
-  const splits = planned.splits ?? [{ id: everything, label: "All cases" }]
-  const primary = splits[0]?.id ?? everything
-  const areaIds = new Set((planned.areas ?? []).map((area) => area.id))
-  let { runs, agents, notes } = parts
-  for (;;) {
-    const agentIds = new Set(agents.map((each) => nameOf(each.key)))
-    const running = new Set(
-      runs
-        .filter((each) => each.value.outcome === "running")
-        .map((each) => Number(nameOf(each.key))),
-    )
-    const input: ExperimentInput = {
-      id: experimentId,
-      title: made.title,
-      goal: made.goal,
-      sessionId: made.chat,
-      startedAt: Math.floor(made.createdAt / 1000) * 1000,
-      definition: {
-        metric: metricOf(planned.metric, "metric"),
-        splits,
-        primarySplit: primary,
-        guardrails: (planned.guardrails ?? []).map((guardrail) => ({
-          ...guardrail,
-          metric: metricOf(guardrail.metric, guardrail.id),
-        })),
-        verdicts,
-        ...(planned.noise === undefined ? {} : { noise: planned.noise }),
-        ...(planned.reference === undefined ? {} : { reference: planned.reference }),
-        ...(made.runs === undefined ? {} : { budget: { runs: made.runs } }),
-        ...(planned.caseNoun === undefined ? {} : { caseNoun: planned.caseNoun }),
-      },
-      areas: (planned.areas ?? []).map((area, index) => ({
-        ...area,
-        glyph,
-        hue: hues[index % hues.length] ?? 1,
-      })),
-      baseline: {
-        id: baselineId,
-        scores: scoresOf(planned.baseline ?? {}, primary),
-        measures: planned.baseline?.measures ?? {},
-      },
-      runs: runs.map(({ key, value: written }) => ({
-        id: runId(Number(nameOf(key))),
-        number: Number(nameOf(key)),
-        startedAt: written.startedAt,
-        ...(written.settledAt === undefined ? {} : { settledAt: written.settledAt }),
-        parentId: written.parent === undefined ? baselineId : runId(written.parent),
-        scores: scoresOf(written, primary),
-        measures: written.measures ?? {},
-        verdict: written.outcome,
-        reason: written.reason ?? written.summary,
-        ...known("areaId", written.area, areaIds),
-        ...known("agentId", written.agent, agentIds),
-        ...(written.progress === undefined ? {} : { progress: written.progress }),
-        ...(written.cases === undefined ? {} : { cases: written.cases }),
-        change: { summary: written.summary, files: written.files ?? [] },
-      })),
-      agents: agents.map(({ key, value: written }) => ({
-        id: nameOf(key),
-        name: written.name,
-        since: written.since,
-        brief: written.brief,
-        ...known("areaId", written.area, areaIds),
-        ...(written.model === undefined ? {} : { model: written.model }),
-        activity:
-          written.run !== undefined && running.has(written.run)
-            ? { kind: "evaluating", runId: runId(written.run) }
-            : {
-                kind: written.doing ?? "drafting",
-                note: written.note ?? written.brief,
-              },
-      })),
-      notes: notes.map(({ value: written }) => ({
-        text: written.text,
-        at: written.at,
-        tone: written.tone ?? "neutral",
-        ...(written.run === undefined ? {} : { runId: runId(written.run) }),
-      })),
-      bestSoFar: runs
-        .filter((each) => each.value.outcome === "kept")
-        .map((each) => ({
-          at: each.value.settledAt ?? 0,
-          order: Number(nameOf(each.key)),
-        }))
-        .sort((one, other) => one.at - other.at || one.order - other.order)
-        .map((each) => runId(each.order)),
-    }
-    const checked = validateExperiment(input)
-    if (checked.kind === "valid") return checked.experiment
-    const kept = input.bestSoFar
-    const out = new Map<string, string>()
-    for (const problem of checked.problems) {
-      const key = keyOf(problem, { runs, agents, notes }, kept) ?? planKey
-      if (!out.has(key)) out.set(key, problem.message)
-    }
-    if (!out.has(planKey)) builtOn(runs, out)
-    for (const [key, message] of out) problems.push({ key, message })
-    if (out.has(planKey)) return undefined
-    runs = runs.filter((each) => !out.has(each.key))
-    agents = agents.filter((each) => !out.has(each.key))
-    notes = notes.filter((each) => !out.has(each.key))
-  }
-}
-
-/** Adds to `out` every run built on one that is already there. O(runs). */
-function builtOn(
-  runs: readonly Part<z.output<typeof run>>[],
-  out: Map<string, string>,
-): void {
-  const children = new Map<number, string[]>()
-  for (const { key, value: written } of runs) {
-    if (written.parent === undefined) continue
-    const held = children.get(written.parent)
-    if (held === undefined) children.set(written.parent, [key])
-    else held.push(key)
-  }
-  const next = [...out.keys()]
-  for (let key = next.pop(); key !== undefined; key = next.pop()) {
-    const above = numbered(nameOf(key))
-    if (above === undefined || !key.includes("/runs/")) continue
-    for (const child of children.get(above) ?? []) {
-      if (out.has(child)) continue
-      out.set(child, `it builds on run ${above}, which can't be shown`)
-      next.push(child)
-    }
-  }
-}
-
-/** The record a problem is about; nothing when it is the plan's. */
-function keyOf(
-  problem: Problem,
-  parts: {
-    readonly runs: readonly Part<unknown>[]
-    readonly agents: readonly Part<unknown>[]
-    readonly notes: readonly Part<unknown>[]
-  },
-  kept: readonly string[],
-): string | undefined {
-  const [where, index] = problem.path
-  if (typeof index !== "number") return undefined
-  if (where === "runs" || where === "agents" || where === "notes")
-    return parts[where][index]?.key
-  if (where !== "bestSoFar") return undefined
-  const best = kept[index]
-  return parts.runs.find((each) => runId(Number(nameOf(each.key))) === best)?.key
-}
-
-type PartName = "runs" | "agents" | "notes"
 
 function grouped(records: Records): ReadonlyMap<string, readonly HeldRecord[]> {
   const byExperiment = new Map<string, HeldRecord[]>()
@@ -473,93 +395,197 @@ export function entries(records: Records): readonly Entry[] {
   )
 }
 
+const nothing = {
+  questions: [],
+  answers: new Map(),
+  document: undefined,
+  documentRevision: 0,
+  plan: undefined,
+  runs: new Map(),
+  agents: new Map(),
+  writers: [],
+  pieces: [],
+  notes: [],
+  said: [],
+  finish: undefined,
+  problems: [],
+  problemsRevision: 0,
+} satisfies Partial<Entry>
+
 function entryOf(name: string, held: readonly HeldRecord[]): Entry | undefined {
   const base = `${root}${name}/`
-  const revision = Math.max(...held.map((each) => each.revision))
   const keys = held
     .map((each) => each.key)
     .sort((one, other) => rank(one, base) - rank(other, base))
   const card = held.find((each) => each.key === `${base}about`)
   if (card === undefined) return undefined
+  const written = held.reduce(
+    (newest, each) =>
+      each.chat === undefined ? newest : Math.max(newest, each.revision),
+    0,
+  )
+  const writers = [
+    ...new Set(held.flatMap((each) => (each.chat === undefined ? [] : [each.chat]))),
+  ]
   const made = about.safeParse(card.value)
   if (!made.success || card.chat !== undefined)
     return {
+      ...nothing,
       id: name,
       about: {
         title: `Experiment ${name}`,
         goal: "What this experiment was made with can't be read any more.",
         createdAt: 0,
-        chat: "",
+        chat: z.object({ chat: text }).safeParse(card.value).data?.chat ?? "",
         requests: { send: "", execution: "" },
         started: true,
       },
+      writers,
       aboutRevision: card.revision,
       broken: true,
       started: true,
-      revision,
+      written,
       keys,
-      experiment: undefined,
-      problems: [],
-      problemsRevision: 0,
     }
+
   const problems: RecordProblem[] = []
-  const under = (part: PartName) =>
+  /** Reads one record; what does not fit goes to `problems`. */
+  const read = <Shape extends z.ZodType>(
+    record: HeldRecord | undefined,
+    shape: Shape,
+  ): z.output<Shape> | undefined => {
+    if (record === undefined) return undefined
+    const parsed = shape.safeParse(record.value)
+    if (parsed.success) return parsed.data
+    problems.push({ key: record.key, message: wrong(parsed.error) })
+    return undefined
+  }
+  const only = (part: string) => held.find((each) => each.key === `${base}${part}`)
+  const under = (part: string) =>
     held
       .filter((each) => each.key.startsWith(`${base}${part}/`))
-      .filter((each) => {
-        const own = each.key.slice(base.length + part.length + 1)
-        const fits =
-          part === "agents" ? id.safeParse(own).success : numbered(own) !== undefined
-        if (!fits)
+      .map((record) => ({ record, own: record.key.slice(base.length + part.length + 1) }))
+  /** The records under `part`, by the number each key ends in, in that order. */
+  const byNumber = <Shape extends z.ZodType>(part: string, shape: Shape) =>
+    under(part)
+      .flatMap(({ record, own }) => {
+        const at = numbered(own)
+        if (at === undefined) {
           problems.push({
-            key: each.key,
-            message:
-              part === "agents"
-                ? "the key ends in the agent's id"
-                : "the key ends in a whole number, from 1",
+            key: record.key,
+            message: "the key ends in a whole number, from 1",
           })
-        return fits
+          return []
+        }
+        const found = read(record, shape)
+        return found === undefined ? [] : [{ at, record, value: found }]
       })
-  const runs = readParts(under("runs"), run, problems)
-  const agents = readParts(under("agents"), agent, problems)
-  const notes = readParts(under("notes"), note, problems)
-  const planKey = `${base}plan`
-  const written = held.find((each) => each.key === planKey)
-  let experiment: Experiment | undefined
-  if (written !== undefined) {
-    const planned = plan.safeParse(written.value)
-    if (planned.success)
-      experiment = composed(
-        name,
-        made.data,
-        planned.data,
-        { runs, agents, notes },
-        planKey,
-        problems,
-      )
-    else problems.push({ key: planKey, message: wrong(planned.error) })
-  }
+      .sort((one, other) => one.at - other.at)
+  const byId = <Shape extends z.ZodType>(part: string, shape: Shape) =>
+    under(part).flatMap(({ record, own }) => {
+      if (!id.safeParse(own).success) {
+        problems.push({ key: record.key, message: "the key ends in an id" })
+        return []
+      }
+      const found = read(record, shape)
+      return found === undefined ? [] : [{ own, record, value: found }]
+    })
+  const fromPage = (each: { readonly record: HeldRecord }) =>
+    each.record.chat === undefined
+
+  const agents = new Map(
+    byId("agents", agent).map(({ own, record, value: found }) => {
+      const { chat = record.chat, ...rest } = found
+      return [
+        own,
+        chat === undefined || chat === made.data.chat ? rest : { ...rest, chat },
+      ] as const
+    }),
+  )
+  const runs = connected(
+    byNumber("runs", run).map(({ at, record, value: found }) => ({
+      at,
+      key: record.key,
+      value: found,
+    })),
+    problems,
+  )
+  const page = only("document")
+  const questions = byNumber("questions", question).map(
+    ({ at, record, value: found }) => ({
+      ...found,
+      number: at,
+      chat: record.chat,
+      revision: record.revision,
+    }),
+  )
+  const asked = new Map(questions.map((each) => [each.number, each.revision]))
   return {
     id: name,
     about: made.data,
     aboutRevision: card.revision,
     broken: false,
-    started: made.data.started || held.some((each) => each.chat !== undefined),
-    revision,
+    started: made.data.started || written > 0,
+    written,
     keys,
-    experiment,
+    questions,
+    answers: new Map(
+      byNumber("answers", answer)
+        .filter((each) => fromPage(each) && asked.get(each.at) === each.value.asked)
+        .map((each) => [each.at, each.value.text]),
+    ),
+    document: read(page, document),
+    documentRevision: page?.revision ?? 0,
+    plan: read(only("plan"), plan),
+    runs,
+    agents,
+    writers,
+    pieces: byId("pieces", piece).map(({ own, value: found }) => ({ ...found, id: own })),
+    notes: byNumber("notes", note).map((each) => each.value),
+    said: byNumber("said", said)
+      .filter(fromPage)
+      .map((each) => each.value),
+    finish: read(only("finish"), finish),
     problems,
     problemsRevision: revisionOf(problems, held),
   }
+}
+
+/**
+ * The runs that lead back to the start. One that builds on a run that is not
+ * there, or on a later one, can't be placed, and neither can what builds on it.
+ * O(runs): a run is only ever built on an earlier one.
+ */
+function connected(
+  written: readonly {
+    readonly at: number
+    readonly key: string
+    readonly value: WrittenRun
+  }[],
+  problems: RecordProblem[],
+): ReadonlyMap<number, WrittenRun> {
+  const runs = new Map<number, WrittenRun>()
+  for (const { at, key, value: found } of written) {
+    if (found.parent !== undefined && !runs.has(found.parent))
+      problems.push({
+        key,
+        message:
+          found.parent >= at
+            ? "parent: a run builds on an earlier one"
+            : `parent: run ${found.parent} is missing or can't be shown`,
+      })
+    else runs.set(at, found)
+  }
+  return runs
 }
 
 function revisionOf(
   problems: readonly RecordProblem[],
   held: readonly HeldRecord[],
 ): number {
-  const named = new Set(problems.map((problem) => problem.key))
+  const listed = new Set(problems.map((problem) => problem.key))
   return held.reduce(
-    (newest, each) => (named.has(each.key) ? Math.max(newest, each.revision) : newest),
+    (newest, each) => (listed.has(each.key) ? Math.max(newest, each.revision) : newest),
     0,
   )
 }

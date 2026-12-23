@@ -1,87 +1,63 @@
 /**
- * The page's side of Nessa's plugin bridge. A page has no network and no
- * credential: it posts `nessa/call` and Nessa makes the call as the plugin,
- * within what the person allowed. An answer is a result or a refusal's code.
+ * The page's side of Nessa. Nessa puts its own client into the page as
+ * `window.nessa` before anything here runs, so a call this page makes is the
+ * call Nessa's own apps make, as the plugin and within what the person allowed.
  */
 
-export type HostPort = Pick<Window, "postMessage">
-
-/** Why Nessa refused a call: its code, such as `forbidden` or `app_record_conflict`. */
-export class Refusal extends Error {
-  readonly code: string
-  constructor(code: string) {
-    super(code)
-    this.name = "Refusal"
-    this.code = code
-  }
+/** A page of the plugin's records, after `cursor` when one is given. */
+export interface RecordCursor {
+  readonly revision: number
+  readonly deletions: number
 }
 
-export interface Host {
-  call(method: string, params: unknown): Promise<unknown>
-  /** Shows one of the plugin's own chats in the person's window. */
-  openChat(conversationId: string): Promise<unknown>
-  /** The plugin's own project, once Nessa has said which. */
-  project(): string | undefined
-  onProject(listener: () => void): () => void
+export interface NewChat {
+  readonly conversationId: string
+  readonly channelId: string
+  readonly approvalMode: "auto"
+  readonly agent?: string
+  readonly model?: string
 }
 
-function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-/**
- * Connects `self` to the window that holds it. Only messages from `parent`
- * are read: a page Nessa mounts is framed by Nessa alone.
- */
-export function connect(self: Window, parent: Window): Host {
-  let asked = 0
-  let project: string | undefined
-  const listeners = new Set<() => void>()
-  const waiting = new Map<
-    number,
-    { resolve: (result: unknown) => void; reject: (cause: Refusal) => void }
-  >()
-  self.addEventListener("message", (event: MessageEvent<unknown>) => {
-    const message = event.data
-    if (event.source !== parent || !isObject(message) || message.jsonrpc !== "2.0") return
-    if (message.method === "nessa/app-context") {
-      if (!isObject(message.params) || typeof message.params.projectId !== "string")
-        return
-      project = message.params.projectId
-      for (const listener of listeners) listener()
-      return
+/** The part of `NessaPage` (`@nessa/client` in nessalabs/nessa-agent) used here. */
+export interface Nessa {
+  readonly client: {
+    readonly appRecords: {
+      list(params?: { readonly after?: RecordCursor }): Promise<unknown>
+      read(params: { readonly key: string }): Promise<{ readonly record?: unknown }>
+      write(params: {
+        readonly key: string
+        readonly json: string
+        readonly ifRevision?: number
+      }): Promise<{ readonly revision: number }>
+      delete(params: { readonly key: string }): Promise<unknown>
     }
-    if (typeof message.id !== "number") return
-    const call = waiting.get(message.id)
-    if (call === undefined) return
-    waiting.delete(message.id)
-    if (Object.hasOwn(message, "result")) call.resolve(message.result)
-    else
-      call.reject(
-        new Refusal(
-          isObject(message.error) && typeof message.error.message === "string"
-            ? message.error.message
-            : "unavailable",
-        ),
-      )
-  })
-  // The frame's own origin is opaque, and so is what holds it: "*" is the
-  // only target there is, and nothing secret is ever sent.
-  parent.postMessage({ jsonrpc: "2.0", method: "nessa/ready" }, "*")
-  const ask = (method: string, params: unknown) =>
-    new Promise<unknown>((resolve, reject) => {
-      asked += 1
-      waiting.set(asked, { resolve, reject })
-      parent.postMessage({ jsonrpc: "2.0", id: asked, method, params }, "*")
-    })
-  return {
-    call: (method, params) => ask("nessa/call", { method, params }),
-    openChat: (conversationId) => ask("nessa/open", { kind: "chat", conversationId }),
-    project: () => project,
-    onProject: (listener) => {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    },
+    readonly conversation: {
+      list(): Promise<unknown>
+      read(conversationId: string): Promise<unknown>
+    }
+    stopThread(
+      conversationId: string,
+      turn: { readonly executionId: string },
+    ): Promise<unknown>
+    createThread(chat: NewChat): Promise<unknown>
+    sendMessage(
+      conversationId: string,
+      text: string,
+      ids: { readonly requestId: string; readonly executionId: string },
+    ): Promise<unknown>
+  }
+  /** The code a call was refused with, whichever error it rejected with. */
+  refusal(cause: unknown): string | undefined
+  readonly theme: "light" | "dark"
+  /** The page's own project, once Nessa has read it, then each change. */
+  onContext(handler: (context: { readonly projectId?: string }) => void): () => void
+  open(what: { readonly kind: "chat"; readonly conversationId: string }): Promise<unknown>
+}
+
+declare global {
+  interface Window {
+    /** Absent in a Nessa from before pages were given its client. */
+    readonly nessa?: Nessa
   }
 }
 
@@ -91,16 +67,20 @@ const said: Readonly<Record<string, string>> = {
   app_session_closed: "Nessa closed the connection. Try again.",
   unavailable: "Nessa isn't ready. Try again.",
   too_many_requests: "Nessa is busy. Try again.",
+  not_found: "The agent's chat was deleted.",
+  conversation_not_found: "The agent's chat was deleted.",
+  conversation_deleted: "The agent's chat was deleted.",
   app_records_full: "There is no room for more. Delete an experiment you no longer need.",
   app_record_conflict: "This was changed in another window. Go back and open it again.",
   app_limit_reached: "Too many experiments are running. Try again when one ends.",
-  agent_not_configured: "That agent isn't set up in Nessa. Choose another in Settings.",
+  agent_not_configured:
+    "That agent isn't set up in Nessa. Set it up there, or make a new experiment with another.",
 }
 
 /** A refusal in words a person can act on. */
-export function refusalText(cause: unknown): string {
-  if (!(cause instanceof Refusal)) return "Something went wrong. Try again."
-  return Object.hasOwn(said, cause.code)
-    ? (said[cause.code] ?? cause.code)
-    : `Nessa refused this (${cause.code}).`
+export function refusalText(code: string | undefined): string {
+  if (code === undefined) return "Something went wrong. Try again."
+  return Object.hasOwn(said, code)
+    ? (said[code] ?? code)
+    : `Nessa refused this (${code}).`
 }

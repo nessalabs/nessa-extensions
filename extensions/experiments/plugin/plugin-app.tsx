@@ -3,24 +3,25 @@
  * or the settings. The records are the only state kept; where the page is
  * open is this view's.
  */
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react"
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react"
 
-import type { Schedule } from "../app/use-open-file.ts"
-import { ExperimentPage } from "./experiment-page.tsx"
-import { ListPage } from "./list-page.tsx"
-import { NewPage } from "./new-page.tsx"
 import { entries } from "./notebook.ts"
-import { SettingsPage } from "./settings-page.tsx"
+import { ExperimentScreen } from "./screens/experiment.tsx"
+import { ListScreen } from "./screens/list.tsx"
+import { Back } from "./screens/parts.tsx"
+import type { Inside, Place } from "./screens/place.ts"
+import { SettingsScreen } from "./screens/settings.tsx"
+import { NewScreen, SetupScreen } from "./screens/setup.tsx"
 import { settingsKey, settingsOf } from "./settings.ts"
 import type { Store } from "./store.ts"
-import "../app/experiment.css"
-import "./plugin.css"
-
-type Place =
-  | { readonly at: "list" }
-  | { readonly at: "new" }
-  | { readonly at: "settings" }
-  | { readonly at: "experiment"; readonly id: string; readonly trouble?: string }
+import { experimentOf } from "./view.ts"
+import "./look.css"
 
 /** Whether the page is on screen, so what nobody sees asks for nothing. */
 function useOnScreen(): boolean {
@@ -33,105 +34,172 @@ function useOnScreen(): boolean {
   )
 }
 
+export interface Clock {
+  now(): number
+  after(ms: number, run: () => void): () => void
+}
+
+/** The time, moved on often enough for what is counted in minutes. */
+function useNow(clock: Clock, onScreen: boolean): number {
+  const [now, setNow] = useState(clock.now)
+  useEffect(() => {
+    if (!onScreen) return undefined
+    let cancel: () => void
+    const tick = () => {
+      setNow(clock.now())
+      cancel = clock.after(5_000, tick)
+    }
+    tick()
+    return () => cancel()
+  }, [clock, onScreen])
+  return now
+}
+
 export function PluginApp({
   store,
-  schedule,
+  clock,
 }: {
   readonly store: Store
-  readonly schedule: Schedule
+  readonly clock: Clock
 }) {
-  const { records, trouble } = useSyncExternalStore(store.subscribe, store.shown)
+  const { records, chats, trouble, stuck } = useSyncExternalStore(
+    store.subscribe,
+    store.shown,
+  )
   const onScreen = useOnScreen()
   useEffect(() => (onScreen ? store.watch() : undefined), [onScreen, store])
-  const [place, setPlace] = useState<Place>({ at: "list" })
-  const all = useMemo(() => (records === undefined ? [] : entries(records)), [records])
+  const now = useNow(clock, onScreen)
+  const [trail, setTrail] = useState<readonly Place[]>([{ at: "list" }])
+  const place: Place = trail.at(-1) ?? { at: "list" }
+  /** Why a new experiment's agent was not told, by the experiment. */
+  const [untold, setUntold] = useState<ReadonlyMap<string, string>>(new Map())
+  const experiments = useMemo(
+    () =>
+      records === undefined
+        ? []
+        : entries(records).map((entry) => experimentOf(entry, chats, now)),
+    [records, chats, now],
+  )
   const settings = useMemo(
     () => (records === undefined ? undefined : settingsOf(records)),
     [records],
   )
   const open =
-    place.at === "experiment" ? all.find((entry) => entry.id === place.id) : undefined
+    place.at === "experiment"
+      ? experiments.find((each) => each.entry.id === place.id)
+      : undefined
   // One that was here and is gone was deleted, by this window or another.
   const [seen, setSeen] = useState<string | undefined>()
-  if (open !== undefined && seen !== open.id) setSeen(open.id)
-  const toList = () => setPlace({ at: "list" })
+  if (open !== undefined && seen !== open.entry.id) setSeen(open.entry.id)
+
+  const to = (next: Place) => setTrail((held) => [...held.slice(-30), next])
+  const toList = () => setTrail([{ at: "list" }])
+  const back = () => setTrail((held) => (held.length > 1 ? held.slice(0, -1) : held))
+  const spot = JSON.stringify(place)
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0)
+  }, [spot])
 
   if (settings === undefined)
     return (
-      <p className="app-status" role={trouble === undefined ? "status" : "alert"}>
+      <p className="loading" role={trouble === undefined ? "status" : "alert"}>
         {trouble ?? "Loading experiments…"}
       </p>
     )
+
   const page = (() => {
     switch (place.at) {
       case "new":
         return (
-          <NewPage
+          <NewScreen
             settings={settings}
             onBack={toList}
             onCreate={async (made) => {
               const created = await store.create(made, settings)
+              if (created.trouble !== undefined)
+                setUntold((held) => new Map(held).set(created.id, created.trouble ?? ""))
               // Whoever went back meanwhile stays where they went.
-              setPlace((now) =>
-                now === place
-                  ? {
-                      at: "experiment",
-                      id: created.id,
-                      ...(created.trouble === undefined
-                        ? {}
-                        : { trouble: created.trouble }),
-                    }
-                  : now,
+              setTrail((held) =>
+                held.at(-1) === place
+                  ? [
+                      { at: "list" },
+                      { at: "experiment", id: created.id, inside: { at: "overview" } },
+                    ]
+                  : held,
               )
             }}
           />
         )
       case "settings":
         return (
-          <SettingsPage
+          <SettingsScreen
             settings={settings}
             revision={records?.get(settingsKey)?.revision ?? 0}
             onSave={store.save}
             onBack={toList}
           />
         )
-      case "experiment":
-        if (open !== undefined)
+      case "experiment": {
+        if (open === undefined)
           return (
-            <ExperimentPage
-              key={open.id}
-              entry={open}
-              startTrouble={place.trouble}
-              schedule={schedule}
-              onStart={() => store.start(open, settings)}
-              onTell={() => store.tell(open)}
-              onOpenChat={() => store.openChat(open)}
-              onRemove={async () => {
-                await store.remove(open)
-                setPlace((now) => (now === place ? { at: "list" } : now))
+            <section className="view">
+              <Back to="Experiments" onBack={toList} />
+              <p className="sub" role="status">
+                {place.id === seen
+                  ? "This experiment was deleted."
+                  : "Loading the experiment…"}
+              </p>
+            </section>
+          )
+        const { entry } = open
+        if (
+          entry.about.step !== undefined &&
+          !entry.broken &&
+          entry.about.ended === undefined
+        )
+          return (
+            <SetupScreen
+              key={entry.id}
+              experiment={open}
+              settings={settings}
+              trouble={untold.get(entry.id)}
+              on={{
+                back: toList,
+                start: () => store.start(entry, settings),
+                choose: (helpers) => store.choose(entry, helpers),
+                plan: (limits) => store.plan(entry, limits),
+                step: (step) => store.back(entry, step),
+                answer: (answers) => store.answer(entry, answers),
+                changePlan: (part, text) => store.changePlan(entry, part, text),
+                approve: () => store.approve(entry),
+                openChat: () => store.openChat(entry.about.chat),
+                remove: async () => {
+                  await store.remove(entry)
+                  toList()
+                },
               }}
-              onBack={toList}
             />
           )
         return (
-          <section className="plugin-page">
-            <p className="plugin-muted" role="status">
-              {place.id === seen
-                ? "This experiment was deleted."
-                : "Loading the experiment…"}
-            </p>
-            <button type="button" className="plugin-button" onClick={toList}>
-              Back
-            </button>
-          </section>
+          <ExperimentScreen
+            key={entry.id}
+            experiment={open}
+            now={now}
+            inside={place.inside}
+            go={(inside: Inside) => to({ at: "experiment", id: entry.id, inside })}
+            onList={toList}
+            onBack={back}
+            store={store}
+          />
         )
+      }
       case "list":
         return (
-          <ListPage
-            entries={all}
-            onOpen={(id) => setPlace({ at: "experiment", id })}
-            onNew={() => setPlace({ at: "new" })}
-            onSettings={() => setPlace({ at: "settings" })}
+          <ListScreen
+            experiments={experiments}
+            onOpen={(id) => to({ at: "experiment", id, inside: { at: "overview" } })}
+            onNew={() => to({ at: "new" })}
+            onSettings={() => to({ at: "settings" })}
           />
         )
     }
@@ -139,8 +207,13 @@ export function PluginApp({
   return (
     <main className="plugin">
       {trouble === undefined ? null : (
-        <p className="plugin-stale" role="status">
+        <p className="stale" role="status">
           What is shown may be out of date. {trouble}
+        </p>
+      )}
+      {open === undefined || !stuck.has(open.entry.id) ? null : (
+        <p className="stale" role="status">
+          {stuck.get(open.entry.id)}
         </p>
       )}
       {page}

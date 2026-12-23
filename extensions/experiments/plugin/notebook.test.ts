@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest"
 
-import { brief, bytesOf, examples, maxMessageBytes, repairRequest } from "./brief.ts"
-import { entries, root, type About } from "./notebook.ts"
+import {
+  approval,
+  bytesOf,
+  continuing,
+  examples,
+  maxMessageBytes,
+  opening,
+  planning,
+  repairRequest,
+} from "./brief.ts"
+import { entries, limitsOf, reachOf, root, unanswered, type About } from "./notebook.ts"
 import type { Records } from "./records.ts"
 import { defaultSettings, maxInstructionBytes, settingsOf } from "./settings.ts"
-import { standing } from "./standing.ts"
 
 const about: About = {
   title: "Raise the pass rate",
@@ -37,108 +45,67 @@ const only = (parts: Readonly<Record<string, unknown>>) => {
   if (entry === undefined) throw new Error("no entry")
   return entry
 }
-const settled = (outcome: "kept" | "rejected", at: string, score: number) => ({
-  outcome,
-  summary: "A change",
-  startedAt: "2026-01-05T10:00:00Z",
-  settledAt: at,
-  score,
-})
-
 describe("an experiment read from its records", () => {
-  it("is the brief's own examples, with nothing left out", () => {
+  it("is the messages' own examples, with nothing left out", () => {
+    const { baseline } = examples
     const entry = only({
-      plan: examples.plan,
+      plan: { ...examples.plan, baseline },
+      document: examples.document,
+      "questions/1": examples.question,
       "runs/1": examples.run,
-      "agents/a1": examples.agent,
+      "agents/wren": examples.agent,
+      "pieces/1": examples.piece,
       "notes/1": examples.note,
+      finish: examples.finish,
     })
     expect(entry.problems).toEqual([])
-    expect(entry.experiment?.runs[0]?.agentId).toBe("a1")
-    expect(entry.experiment?.agents[0]?.activity).toEqual({
-      kind: "drafting",
-      note: examples.agent.brief,
-    })
-    expect(entry.experiment?.bestSoFar).toEqual(["run-1"])
-    expect(entry.experiment?.runs[0]?.scores).toEqual({ all: { mean: 65.5 } })
-    expect(entry.experiment?.definition.budget).toEqual({ runs: 4 })
-    const guarded = entry.experiment?.definition.guardrails.map((each) => each.id)
-    expect(Object.keys(entry.experiment?.baseline.measures ?? {})).toEqual(guarded)
-    expect(Object.keys(entry.experiment?.runs[0]?.measures ?? {})).toEqual(guarded)
+    expect(entry.document?.tries?.[0]?.name).toBe("The instructions")
+    expect(entry.plan?.baseline?.score).toEqual({ mean: 62.5 })
+    expect(entry.runs.get(1)?.saw).toEqual(examples.run.saw)
+    expect(entry.agents.get("wren")?.run).toBe(1)
+    expect(entry.pieces[0]?.html).toBe(examples.piece.html)
+    expect(entry.finish?.text).toBe(examples.finish.text)
+    expect(reachOf(entry)).toBe(2)
   })
 
-  it("shows a run before the agent and area it names are written", () => {
+  it("asks a question until it is answered", () => {
+    const parts = {
+      "questions/1": examples.question,
+      "questions/2": { text: "Which phone?" },
+    }
+    expect(unanswered(only(parts)).map((each) => each.number)).toEqual([1, 2])
+    const answered = only({ ...parts, "answers/1": { text: "Both", at: 1, asked: 2 } })
+    expect(unanswered(answered).map((each) => each.number)).toEqual([2])
+  })
+
+  it("leaves out only the record that is wrong, and names it", () => {
     const entry = only({
-      plan: { ...examples.plan, areas: [] },
+      plan: examples.plan,
       "runs/1": examples.run,
+      "runs/2": { outcome: "won", summary: "A" },
+      "runs/3": { ...examples.run, score: undefined },
+      "runs/zero": examples.run,
+      "notes/1": { text: "" },
     })
-    expect(entry.problems).toEqual([])
-    expect(entry.experiment?.runs[0]).not.toHaveProperty("agentId")
-    expect(entry.experiment?.runs[0]).not.toHaveProperty("areaId")
-  })
-
-  it("takes the example agent while its run is in progress", () => {
-    const entry = only({
-      plan: examples.plan,
-      "runs/1": { outcome: "running", summary: "A", startedAt: "2026-01-05T10:00:00Z" },
-      "agents/a1": examples.agent,
-    })
-    expect(entry.problems).toEqual([])
-    expect(standing(entry)).toBe("Run 1 in progress")
-  })
-
-  it("is listed before its plan, and says so", () => {
-    expect(standing(only({}))).toBe("Planning")
-    expect(standing(only({ about: { ...about, started: false } }))).toBe("Not started")
-    expect(standing(only({ plan: { metric: {} } }))).toBe("Needs attention")
-    expect(only({ plan: examples.plan }).experiment?.runs).toEqual([])
-  })
-
-  it("orders the best runs by when they settled", () => {
-    const entry = only({
-      plan: examples.plan,
-      "runs/1": settled("kept", "2026-01-05T12:00:00Z", 70),
-      "runs/2": settled("kept", "2026-01-05T11:00:00Z", 66),
-      "runs/3": settled("rejected", "2026-01-05T11:30:00Z", 60),
-    })
-    expect(entry.problems).toEqual([])
-    expect(entry.experiment?.bestSoFar).toEqual(["run-2", "run-1"])
-  })
-
-  it("leaves out a record that breaks a rule, and what was built on it", () => {
-    const entry = only({
-      plan: examples.plan,
-      "runs/1": settled("kept", "2026-01-05T11:00:00Z", 66),
-      "runs/2": settled("kept", "2026-01-05T09:30:00Z", 70),
-      "runs/3": { ...settled("kept", "2026-01-05T13:00:00Z", 71), parent: 2 },
-      "runs/4": { outcome: "won", summary: "A" },
-      "runs/zero": settled("kept", "2026-01-05T13:00:00Z", 1),
-      "notes/1": { text: "About 3", at: "2026-01-05T13:00:00Z", run: 3 },
-    })
-    expect(entry.experiment?.runs.map((run) => run.number)).toEqual([1])
+    expect([...entry.runs.keys()]).toEqual([1])
     expect(entry.problems.map((problem) => problem.key).sort()).toEqual(
-      ["notes/1", "runs/2", "runs/3", "runs/4", "runs/zero"].map((k) => `${root}x1/${k}`),
+      ["notes/1", "runs/2", "runs/3", "runs/zero"].map((key) => `${root}x1/${key}`),
     )
   })
 
-  it("names a table with a key no id can be, rather than dropping the key", () => {
+  it("refuses a key no name can be, rather than dropping it", () => {
     const entry = only({
-      plan: examples.plan,
       "runs/1": {
-        ...settled("kept", "2026-01-05T11:00:00Z", 66),
-        scores: JSON.parse('{"all":66,"__proto__":1}') as unknown,
+        ...examples.run,
+        parts: JSON.parse('{"Refunds":66,"__proto__":1}') as unknown,
       },
     })
     expect(entry.problems.map((problem) => problem.key)).toEqual([`${root}x1/runs/1`])
   })
 
-  it("names the plan when the plan is what is wrong", () => {
-    const entry = only({
-      plan: { ...examples.plan, baseline: { score: 1, measures: { nothing: 1 } } },
-      "runs/1": settled("kept", "2026-01-05T11:00:00Z", 66),
-    })
-    expect(entry.experiment).toBeUndefined()
-    expect(entry.problems.map((problem) => problem.key)).toEqual([`${root}x1/plan`])
+  it("keeps the limit of an experiment made before there were others", () => {
+    expect(limitsOf(about)).toEqual({ runs: 4 })
+    expect(limitsOf({ ...about, limits: { money: 5 } })).toEqual({ money: 5 })
   })
 
   it("lists newest first, and nothing without an about record", () => {
@@ -153,23 +120,6 @@ describe("an experiment read from its records", () => {
     expect(read.map((entry) => entry.id)).toEqual(["x2", "x1"])
   })
 
-  it("takes out a long chain built on one bad run without reading it again and again", () => {
-    const parts: Record<string, unknown> = {
-      plan: examples.plan,
-      "runs/1": settled("rejected", "2026-01-05T09:30:00Z", 1),
-    }
-    for (let at = 2; at <= 1_000; at += 1)
-      parts[`runs/${at}`] = {
-        ...settled("rejected", "2026-01-05T11:00:00Z", 1),
-        parent: at - 1,
-      }
-    parts["runs/1001"] = settled("kept", "2026-01-05T11:00:00Z", 66)
-    const entry = only(parts)
-    expect(entry.experiment?.runs.map((each) => each.number)).toEqual([1001])
-    expect(entry.problems).toHaveLength(1_000)
-    expect(entry.problems[1]?.message).toContain("builds on run 1,")
-  })
-
   it("reads an experiment again only when one of its records changed", () => {
     const held = records({ ...under({}), ...under({}, "x2") })
     const before = entries(held)
@@ -182,7 +132,7 @@ describe("an experiment read from its records", () => {
     const after = entries(next)
     const of = (read: typeof before, id: string) => read.find((each) => each.id === id)
     expect(of(after, "x1")).toBe(of(before, "x1"))
-    expect(of(after, "x2")?.experiment).toBeDefined()
+    expect(of(after, "x2")?.plan).toBeDefined()
   })
 
   it("is started once its agent has written, whatever about says", () => {
@@ -200,7 +150,6 @@ describe("an experiment read from its records", () => {
     ]) {
       const [entry] = entries(new Map([[key, card]]))
       expect(entry).toMatchObject({ broken: true, keys: [key] })
-      if (entry !== undefined) expect(standing(entry)).toBe("Can't be shown")
     }
   })
 
@@ -212,16 +161,33 @@ describe("an experiment read from its records", () => {
 })
 
 describe("what the agent is told", () => {
-  it("fits one message with the longest instructions and a long goal", () => {
-    const written = brief({
-      id: "e1e1e1e1",
-      title: "t".repeat(120),
+  it("fits one message with the longest instructions, a long goal and every helper", () => {
+    const made: About = {
+      ...about,
       goal: "g".repeat(2_000),
-      runs: 1_000,
+      keep: "k".repeat(400),
       folder: "f".repeat(400),
-      instructions: "i".repeat(maxInstructionBytes),
-    })
-    expect(bytesOf(written)).toBeLessThanOrEqual(maxMessageBytes)
+      helpers: Array.from({ length: 8 }, () => ({
+        name: "Tamsin",
+        agent: "claude",
+        model: "m".repeat(40),
+      })),
+    }
+    const limits = { goal: true, money: 1_000, minutes: 10_000, runs: 1_000 }
+    const all = [
+      opening("e1e1e1e1", made, "i".repeat(maxInstructionBytes)),
+      planning("e1e1e1e1", made, limits),
+      approval("e1e1e1e1", made, limits),
+    ]
+    for (const written of all)
+      expect(bytesOf(written)).toBeLessThanOrEqual(maxMessageBytes)
+  })
+
+  it("says every limit, or that there is none", () => {
+    expect(continuing({})).toContain("no limit")
+    const said = continuing({ goal: true, money: 5, minutes: 60, runs: 9 })
+    for (const each of ["target", "$5", "60 minutes", "9 runs", "whichever comes first"])
+      expect(said).toContain(each)
   })
 
   it("asks for at most ten records again in one message", () => {

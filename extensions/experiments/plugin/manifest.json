@@ -1,9 +1,15 @@
 {
   "schemaVersion": 1,
   "appId": "experiments",
-  "packageVersion": "0.2.1",
+  "packageVersion": "0.3.0",
   "entrypoint": "index.html",
   "icon": null,
-  "requestedCapabilities": ["records", "create", "send", "tabs"],
-  "views": [{ "id": "home", "title": "Experiments", "places": ["sidebar", "pane"] }]
+  "requestedCapabilities": ["records", "list", "read", "create", "send", "stop", "tabs"],
+  "views": [
+    {
+      "id": "home",
+      "title": "Experiments",
+      "places": ["sidebar", "pane"]
+    }
+  ]
 }

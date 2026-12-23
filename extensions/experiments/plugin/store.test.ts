@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest"
 
-import { Refusal, type Host } from "./host.ts"
-import { entries, root } from "./notebook.ts"
+import type { Nessa } from "./host.ts"
+import { examples } from "./brief.ts"
+import { entries, root, type Limits } from "./notebook.ts"
 import { defaultSettings, settingsOf } from "./settings.ts"
 import { experimentStore, Failed, type Store } from "./store.ts"
+
+class Refusal extends Error {
+  constructor(readonly code: string) {
+    super(code)
+  }
+}
 
 /** Nessa's records and chats, as `record.*` and `conversation.*` answer. */
 function nessa(
@@ -12,69 +19,93 @@ function nessa(
   const held = new Map<string, { key: string; json: string; revision: number }>()
   const calls: { method: string; params: Record<string, unknown> }[] = []
   const asked = new Map<string, string>()
+  const spent = new Set<string>()
+  const arrived: string[] = []
   let revision = 0
   let deletions = 0
-  const host: Host = {
-    project: () => "ch_aaaaaaaaaa",
-    onProject: () => () => undefined,
-    openChat: async (conversationId) => {
-      calls.push({ method: "open", params: { conversationId } })
-      const refused = refuse("open", 1)
-      if (refused !== undefined) throw new Refusal(refused)
-      return {}
-    },
-    call: async (method, given) => {
-      const params = given as Record<string, unknown>
-      calls.push({ method, params })
-      if (method === "conversation.create" || method === "conversation.send") {
-        const id = String(params.requestId)
-        const said = JSON.stringify(params)
-        if ((asked.get(id) ?? said) !== said) throw new Refusal("submission_conflict")
-        asked.set(id, said)
-      }
-      const refused = refuse(
-        method,
-        calls.filter((each) => each.method === method).length,
+  const answer = async (method: string, given: object = {}): Promise<unknown> => {
+    const params = given as Record<string, unknown>
+    calls.push({ method, params })
+    if (method === "conversation.create" || method === "conversation.send") {
+      const id = String(params.requestId)
+      const said = JSON.stringify(params)
+      if ((asked.get(id) ?? said) !== said) throw new Refusal("submission_conflict")
+      asked.set(id, said)
+    }
+    // As Nessa does: a send that failed once is never sent again under its ids.
+    if (method === "conversation.send" && spent.has(String(params.requestId)))
+      throw new Refusal("submission_unresolved")
+    const refused = refuse(method, calls.filter((each) => each.method === method).length)
+    if (refused !== undefined) {
+      if (method === "conversation.send") spent.add(String(params.requestId))
+      throw new Refusal(refused)
+    }
+    if (method === "conversation.send") arrived.push(String(params.text))
+    const key = String(params.key)
+    if (method === "record.write") {
+      if (
+        params.ifRevision !== undefined &&
+        params.ifRevision !== (held.get(key)?.revision ?? 0)
       )
-      if (refused !== undefined) throw new Refusal(refused)
-      const key = String(params.key)
-      if (method === "record.write") {
-        if (
-          params.ifRevision !== undefined &&
-          params.ifRevision !== (held.get(key)?.revision ?? 0)
-        )
-          throw new Refusal("app_record_conflict")
-        revision += 1
-        held.set(key, { key, json: String(params.json), revision })
-        return { revision }
-      }
-      if (method === "record.read") return { record: held.get(key) }
-      if (method === "record.delete") {
-        if (held.delete(key)) deletions += 1
-        return { deleted: true }
-      }
-      if (method !== "record.list") return {}
-      const after = params.after as { revision: number; deletions: number } | undefined
-      const restarted = after !== undefined && after.deletions !== deletions
-      const from = after === undefined || restarted ? 0 : after.revision
-      return {
-        records: [...held.values()]
-          .filter((record) => record.revision > from)
-          .sort((one, other) => one.revision - other.revision),
-        cursor: { revision, deletions },
-        more: false,
-        restarted,
-      }
+        throw new Refusal("app_record_conflict")
+      revision += 1
+      held.set(key, { key, json: String(params.json), revision })
+      return { revision }
+    }
+    if (method === "record.read") return { record: held.get(key) }
+    if (method === "record.delete") {
+      if (held.delete(key)) deletions += 1
+      return { deleted: true }
+    }
+    if (method !== "record.list") return {}
+    const after = params.after as { revision: number; deletions: number } | undefined
+    const restarted = after !== undefined && after.deletions !== deletions
+    const from = after === undefined || restarted ? 0 : after.revision
+    return {
+      records: [...held.values()]
+        .filter((record) => record.revision > from)
+        .sort((one, other) => one.revision - other.revision),
+      cursor: { revision, deletions },
+      more: false,
+      restarted,
+    }
+  }
+  const host: Nessa = {
+    theme: "light",
+    onContext: (hear) => {
+      hear({ projectId: "ch_aaaaaaaaaa" })
+      return () => undefined
+    },
+    refusal: (cause) => (cause instanceof Refusal ? cause.code : undefined),
+    open: ({ conversationId }) => answer("open", { conversationId }),
+    client: {
+      appRecords: {
+        list: (params) => answer("record.list", params),
+        read: (params) =>
+          answer("record.read", params) as Promise<{ readonly record?: unknown }>,
+        write: (params) =>
+          answer("record.write", params) as Promise<{ readonly revision: number }>,
+        delete: (params) => answer("record.delete", params),
+      },
+      conversation: {
+        list: () => answer("conversation.list"),
+        read: (conversationId) => answer("conversation.read", { conversationId }),
+      },
+      stopThread: (conversationId, turn) =>
+        answer("conversation.stop", { conversationId, ...turn }),
+      createThread: (chat) => answer("conversation.create", chat),
+      sendMessage: (conversationId, text, ids) =>
+        answer("conversation.send", { conversationId, text, ...ids }),
     },
   }
-  return { host, calls, held }
+  return { host, calls, held, arrived }
 }
 
-function opened(host: Host) {
+function opened(host: Nessa, clock = { now: 1_000_000 }) {
   const later: { ms: number; run: () => void }[] = []
   let ids = 0
   const store = experimentStore(host, {
-    now: () => 1_000_000,
+    now: () => clock.now,
     after: (ms, run) => {
       const one = { ms, run }
       later.push(one)
@@ -87,7 +118,7 @@ function opened(host: Host) {
 
 const quiet = () => new Promise((resolve) => setTimeout(resolve, 0))
 const listed = (store: Store) => entries(store.shown().records ?? new Map())
-const made = { title: "T", goal: "G", runs: 3 }
+const made = { goal: "G" }
 
 describe("the plugin's store", () => {
   it("creates the experiment, its chat and its first message, and shows it", async () => {
@@ -98,7 +129,7 @@ describe("the plugin's store", () => {
     await quiet()
     expect(created.trouble).toBeUndefined()
     expect(
-      calls.map((each) => each.method).filter((each) => each !== "record.list"),
+      calls.map((each) => each.method).filter((each) => !each.endsWith(".list")),
     ).toEqual([
       "record.write",
       "conversation.create",
@@ -134,14 +165,14 @@ describe("the plugin's store", () => {
     expect(sent[0]?.params).toEqual(sent[1]?.params)
   })
 
-  it("starts with the agent chosen since, and takes a first message that had arrived", async () => {
+  it("starts again with the agent it was made for, and takes a first message that had arrived", async () => {
     const { host, calls } = nessa((method, asked) => {
       if (method === "conversation.create" && asked === 1) return "agent_not_configured"
       return method === "conversation.send" ? "submission_conflict" : undefined
     })
     const { store } = opened(host)
     store.watch()
-    await store.create(made, { ...defaultSettings, agent: "kiro" })
+    await store.create({ ...made, agent: "kiro" }, defaultSettings)
     await quiet()
     const [entry] = listed(store)
     if (entry === undefined) throw new Error("the experiment is not listed")
@@ -152,7 +183,7 @@ describe("the plugin's store", () => {
       calls
         .filter((each) => each.method === "conversation.create")
         .map((each) => each.params.agent),
-    ).toEqual(["kiro", "codex"])
+    ).toEqual(["kiro", "kiro"])
   })
 
   it("refuses what is too long before anything is made", async () => {
@@ -214,13 +245,15 @@ describe("the plugin's store", () => {
     await quiet()
     const [entry] = listed(store)
     if (entry === undefined) throw new Error("nothing was made")
-    await store.openChat(entry)
+    await store.openChat(entry.about.chat)
     expect(calls.at(-1)).toEqual({
       method: "open",
       params: { conversationId: entry.about.chat },
     })
     gone = true
-    await expect(store.openChat(entry)).rejects.toThrow(/doesn't list this chat/)
+    await expect(store.openChat(entry.about.chat)).rejects.toThrow(
+      /doesn't list this chat/,
+    )
   })
 
   it("leaves an experiment deleted that was deleted while it started", async () => {
@@ -274,7 +307,7 @@ describe("the plugin's store", () => {
     const [entry] = listed(store)
     if (entry === undefined) throw new Error("the experiment is not listed")
     await store.remove(entry)
-    await host.call("record.write", { key: `${root}${id}/runs/1`, json: "{}" })
+    await host.client.appRecords.write({ key: `${root}${id}/runs/1`, json: "{}" })
     for (let turn = 0; turn < 4; turn += 1) {
       await quiet()
       later.at(-1)?.run()
@@ -290,7 +323,7 @@ describe("the plugin's store", () => {
     const { store } = opened(host)
     store.watch()
     const { id } = await store.create(made, defaultSettings)
-    await host.call("record.write", { key: `${root}${id}/notes/1`, json: "{}" })
+    await host.client.appRecords.write({ key: `${root}${id}/notes/1`, json: "{}" })
     await store.save(defaultSettings, 0)
     await quiet()
     const [entry] = listed(store)
@@ -301,5 +334,416 @@ describe("the plugin's store", () => {
     await quiet()
     expect(listed(store)).toEqual([])
     expect([...held.keys()]).toEqual(["settings"])
+  })
+})
+
+/** An approved experiment with a chat of its own for one helper. */
+async function underway(
+  limits: Limits,
+  chats: () => readonly {
+    readonly conversationId: string
+    readonly running: boolean
+    readonly createdAtMs?: number
+  }[],
+) {
+  const clock = { now: 1_000_000 }
+  const refused = new Map<string, string | (() => string | undefined)>()
+  const fake = nessa((method) => {
+    const code = refused.get(method)
+    return typeof code === "function" ? code() : code
+  })
+  const { conversation } = fake.host.client
+  const host: Nessa = {
+    ...fake.host,
+    client: {
+      ...fake.host.client,
+      conversation: {
+        ...conversation,
+        list: async () => {
+          await conversation.list()
+          return { conversations: chats() }
+        },
+        read: async (id) => {
+          await conversation.read(id)
+          return {
+            messages: [
+              { executionId: "done", status: "completed" },
+              { executionId: "now", status: "running" },
+              { executionId: "next", status: "queued" },
+            ],
+          }
+        },
+      },
+    },
+  }
+  const { store, later } = opened(host, clock)
+  store.watch()
+  const { id } = await store.create(made, defaultSettings)
+  await quiet()
+  const now = () => {
+    const [entry] = listed(store)
+    if (entry === undefined) throw new Error("the experiment is not listed")
+    return entry
+  }
+  const say = (key: string, value: unknown) =>
+    host.client.appRecords.write({
+      key: `${root}${id}/${key}`,
+      json: JSON.stringify(value),
+    })
+  /** Lets `minutes` pass, and the page read again. */
+  const pass = async (minutes: number) => {
+    clock.now += minutes * 60_000
+    later.at(-1)?.run()
+    await quiet()
+    await quiet()
+  }
+  const sent = () => fake.calls.filter((each) => each.method === "conversation.send")
+  const stopped = () =>
+    fake.calls
+      .filter((each) => each.method === "conversation.stop")
+      .map(
+        (each) =>
+          `${String(each.params.conversationId)} ${String(each.params.executionId)}`,
+      )
+  await store.choose(now(), [{ name: "Wren" }])
+  await store.plan(now(), limits)
+  await say("plan", { ...examples.plan, baseline: examples.baseline })
+  await say("document", examples.document)
+  await pass(1)
+  const refuse = (
+    method: string,
+    code: string | (() => string | undefined) | undefined,
+  ) => void (code === undefined ? refused.delete(method) : refused.set(method, code))
+  const { arrived } = fake
+  return { store, now, say, pass, sent, stopped, refuse, arrived, later, clock }
+}
+
+describe("an experiment from its goal to its end", () => {
+  it("goes step by step, and tells the lead at each", async () => {
+    const { store, now, sent } = await underway({ runs: 3 }, () => [])
+    expect(now().about).toMatchObject({ step: "plan", limits: { runs: 3 } })
+    expect(sent().at(-1)?.params.text).toContain("Write the plan now")
+    await store.approve(now())
+    expect(sent().at(-1)?.params.text).toContain("approved the plan")
+    expect(now().about.step).toBeUndefined()
+    expect(now().about.clock).toEqual({ spent: 0, since: 1_060_000 })
+  })
+
+  it("shows the lead at work as soon as it was told, before Nessa lists it so", async () => {
+    let running = false
+    const { store, now, pass } = await underway({ runs: 3 }, () => [
+      { conversationId: "00000002-id", running },
+    ])
+    await pass(1)
+    expect(store.shown().chats?.get(now().about.chat)?.running).toBe(false)
+    await store.approve(now())
+    expect(store.shown().chats?.get(now().about.chat)?.running).toBe(true)
+    running = true
+    await pass(1)
+    expect(store.shown().chats?.get(now().about.chat)?.running).toBe(true)
+  })
+
+  it("takes a step once, however often it is asked for", async () => {
+    const { store, now, sent } = await underway({ runs: 3 }, () => [])
+    const before = now()
+    await store.approve(before)
+    const told = sent().length
+    await expect(store.approve(before)).rejects.toBeInstanceOf(Failed)
+    expect(sent()).toHaveLength(told)
+  })
+
+  it("keeps a step whose message could not be sent, and sends it once later", async () => {
+    const { store, now, arrived, pass, refuse } = await underway({ minutes: 3 }, () => [])
+    refuse("conversation.send", "unavailable")
+    await store.approve(now())
+    expect(now().about.step).toBeUndefined()
+    expect(store.shown().stuck.get(now().id)).toContain("have not been told")
+    await pass(10)
+    expect(now().about.ended).toBeUndefined()
+    refuse("conversation.send", undefined)
+    await pass(1)
+    expect(now().about.owed).toBeUndefined()
+    expect(store.shown().stuck.size).toBe(0)
+    await pass(1)
+    expect(arrived.filter((each) => each.includes("approved the plan"))).toHaveLength(1)
+    // The time starts when the agents hear of it.
+    expect(now().about.clock).toEqual({ spent: 0, since: 1_720_000 })
+  })
+
+  it("sends nothing when a step can't be saved", async () => {
+    const { store, now, sent, refuse } = await underway({}, () => [])
+    const told = sent().length
+    refuse("record.write", "unavailable")
+    await expect(store.approve(now())).rejects.toBeInstanceOf(Failed)
+    expect(sent()).toHaveLength(told)
+    refuse("record.write", undefined)
+    await store.approve(now())
+    await store.pause(now())
+    refuse("record.write", "unavailable")
+    await expect(store.resume(now())).rejects.toBeInstanceOf(Failed)
+    expect(sent()).toHaveLength(told + 1)
+  })
+
+  it("owes nothing to a chat that was deleted, so the next message goes out", async () => {
+    const { store, now, refuse } = await underway({}, () => [])
+    refuse("conversation.send", "conversation_not_found")
+    await expect(store.tell(now(), "helper", "Hello")).rejects.toThrow(/deleted/)
+    refuse("conversation.send", undefined)
+    expect(now().about.owed).toBeUndefined()
+    await store.approve(now())
+  })
+
+  it("stops again what a message woke after another window paused it", async () => {
+    const { store, now, pass, stopped, refuse, say } = await underway({}, () => [])
+    await store.approve(now())
+    refuse("conversation.send", () => {
+      const { owed: _owed, ...about } = now().about
+      void say("about", { ...about, clock: { spent: 0 } })
+      return undefined
+    })
+    await store.suggest(now(), "Try less")
+    await pass(1)
+    expect(now().about.clock?.since).toBeUndefined()
+    expect(stopped().length).toBeGreaterThan(0)
+  })
+
+  it("goes on once, as under way, when that was asked, stopped and asked again", async () => {
+    const { store, now, arrived, refuse } = await underway({}, () => [])
+    await store.approve(now())
+    await store.end(now(), "Enough")
+    refuse("conversation.send", "unavailable")
+    await store.resume(now())
+    await store.end(now(), "Enough")
+    refuse("conversation.send", undefined)
+    await store.resume(now())
+    expect(now().about.ended).toBeUndefined()
+    expect(arrived.filter((each) => each.startsWith("Go on"))).toHaveLength(1)
+  })
+
+  it("keeps an answer once it is heard, also when that failed at first", async () => {
+    const { store, now, say, pass, refuse, arrived } = await underway({}, () => [])
+    await say("questions/1", examples.question)
+    await pass(1)
+    let writes = 0
+    refuse("record.write", () => ((writes += 1) === 2 ? "unavailable" : undefined))
+    await store.answer(
+      now(),
+      now().questions.map((question) => ({ question, text: "Both" })),
+    )
+    expect(now().answers.size).toBe(0)
+    refuse("record.write", undefined)
+    await pass(1)
+    expect([...now().answers]).toEqual([[1, "Both"]])
+    expect(arrived.filter((each) => each.startsWith("You asked"))).toHaveLength(2)
+    expect(now().about.owed).toBeUndefined()
+  })
+
+  it("is over when the chat it should go on in was deleted", async () => {
+    const { store, now, refuse } = await underway({}, () => [])
+    refuse("conversation.send", "conversation_deleted")
+    await expect(store.approve(now())).rejects.toThrow(/deleted/)
+    expect(now().about.ended?.why).toContain("deleted")
+  })
+
+  it("tells the lead of new limits while it works, and only then", async () => {
+    const { store, now, sent } = await underway({ runs: 3 }, () => [])
+    await store.approve(now())
+    await store.limit(now(), { runs: 9 })
+    expect(sent().at(-1)?.params.text).toContain("9 runs are done")
+    await store.pause(now())
+    const told = sent().length
+    await store.limit(now(), { runs: 12 })
+    expect(sent()).toHaveLength(told)
+    expect(now().about.limits).toEqual({ runs: 12 })
+  })
+
+  it("asks a question that was written anew again", async () => {
+    const { store, now, say, pass } = await underway({}, () => [])
+    await say("questions/1", examples.question)
+    await pass(1)
+    await store.answer(
+      now(),
+      now().questions.map((question) => ({ question, text: "Both" })),
+    )
+    expect(now().answers.size).toBe(1)
+    await say("questions/1", { text: "Both of which?" })
+    await pass(1)
+    expect(now().answers.size).toBe(0)
+  })
+
+  it("answers together, in the chat that asked", async () => {
+    const { store, now, say, pass, sent } = await underway({}, () => [])
+    await say("questions/1", examples.question)
+    await say("questions/2", { text: "Which phone?" })
+    await pass(1)
+    await store.answer(
+      now(),
+      now().questions.map((question) => ({ question, text: "Both" })),
+    )
+    const last = sent().at(-1)?.params
+    expect(last?.conversationId).toBe(now().about.chat)
+    expect(last?.text).toContain("Which phone?")
+    expect([...now().answers]).toEqual([
+      [1, "Both"],
+      [2, "Both"],
+    ])
+  })
+
+  it("stops everyone when a limit is used up, and says which", async () => {
+    const { store, now, say, pass, stopped } = await underway({ runs: 1 }, () => [])
+    await store.approve(now())
+    await say("agents/wren", { ...examples.agent, chat: "helper" })
+    await say("runs/1", examples.run)
+    await pass(1)
+    expect(now().about.ended?.why).toMatch(/1 run/)
+    const lead = now().about.chat
+    expect(stopped()).toEqual([
+      `${lead} next`,
+      `${lead} now`,
+      "helper next",
+      "helper now",
+    ])
+  })
+
+  it("holds a limit when Nessa can't say who is at work, and says when a stop failed", async () => {
+    const { store, now, say, pass, refuse } = await underway({ runs: 1 }, () => [])
+    await store.approve(now())
+    await say("runs/1", examples.run)
+    refuse("conversation.read", "unavailable")
+    await pass(1)
+    expect(now().about.ended).toBeUndefined()
+    expect(store.shown().stuck.get(now().id)).toContain("should have stopped")
+    refuse("conversation.read", undefined)
+    // The list is asked for what is at work, and, when stopping, for strays.
+    refuse("conversation.list", "unavailable")
+    await pass(1)
+    expect(store.shown().trouble).toBeDefined()
+    refuse("conversation.list", undefined)
+    await pass(1)
+    expect(now().about.ended?.why).toMatch(/1 run/)
+    expect(store.shown().stuck.size).toBe(0)
+  })
+
+  it("stops a helper that has written nothing yet", async () => {
+    const { store, now, stopped } = await underway({}, () => [
+      { conversationId: "silent", running: true, createdAtMs: 1_000_000 },
+      { conversationId: "resting", running: false, createdAtMs: 1_000_000 },
+    ])
+    await store.approve(now())
+    await store.pause(now())
+    expect(stopped()).toContain("silent now")
+    expect(stopped()).not.toContain("resting now")
+  })
+
+  it("stops the others when one chat was deleted or could not be stopped", async () => {
+    const { store, now, say, pass, stopped, refuse } = await underway({}, () => [])
+    await store.approve(now())
+    await say("agents/wren", { ...examples.agent, chat: "helper" })
+    await pass(1)
+    let reads = 0
+    refuse("conversation.read", () =>
+      (reads += 1) === 1 ? "conversation_deleted" : undefined,
+    )
+    await store.pause(now())
+    expect(stopped()).toEqual(["helper next", "helper now"])
+    await store.resume(now())
+    reads = 0
+    refuse("conversation.read", () => ((reads += 1) === 1 ? "unavailable" : undefined))
+    await expect(store.pause(now())).rejects.toBeInstanceOf(Failed)
+    expect(stopped()).toHaveLength(4)
+  })
+
+  it("waits for a helper made just before the stop", async () => {
+    const clock = { now: 0 }
+    const {
+      store,
+      now,
+      stopped,
+      later,
+      clock: time,
+    } = await underway({}, () => [
+      { conversationId: "young", running: true, createdAtMs: clock.now },
+    ])
+    await store.approve(now())
+    clock.now = time.now - 2_000
+    const paused = store.pause(now())
+    await quiet()
+    expect(stopped()).not.toContain("young now")
+    time.now += 5_000
+    later.find((each) => each.ms === 5_000)?.run()
+    await paused
+    expect(stopped()).toContain("young now")
+  })
+
+  it("asks nobody to go on while it is being deleted", async () => {
+    const { store, now, say, pass, refuse, arrived } = await underway({}, () => [])
+    await store.approve(now())
+    await say("runs/1", examples.run)
+    await pass(1)
+    const told = arrived.length
+    refuse("record.delete", "unavailable")
+    await expect(store.remove(now())).rejects.toBeInstanceOf(Failed)
+    await pass(1)
+    await pass(1)
+    expect(arrived).toHaveLength(told)
+    refuse("record.delete", undefined)
+    await store.remove(now())
+  })
+
+  it("stops its agents when an agent wrote over it and it is deleted", async () => {
+    const { store, now, say, pass, stopped } = await underway({}, () => [])
+    await store.approve(now())
+    const { chat } = now().about
+    await say("about", { chat })
+    await pass(1)
+    expect(now().broken).toBe(true)
+    await store.remove(now())
+    expect(stopped()).toContain(`${chat} now`)
+  })
+
+  it("counts no time while it is paused", async () => {
+    const { store, now, pass } = await underway({ minutes: 30 }, () => [
+      { conversationId: "00000002-id", running: true },
+    ])
+    await store.approve(now())
+    await pass(20)
+    await store.pause(now())
+    await pass(500)
+    expect(now().about.ended).toBeUndefined()
+    await store.resume(now())
+    await pass(5)
+    expect(now().about.ended).toBeUndefined()
+    await pass(6)
+    expect(now().about.ended?.why).toMatch(/30 min/)
+  })
+
+  it("asks agents that came to rest to go on, once for each step of progress", async () => {
+    const { store, now, say, pass, sent } = await underway({}, () => [])
+    await store.approve(now())
+    const asked = () =>
+      sent().filter((each) => String(each.params.text).startsWith("Your turn ended"))
+        .length
+    await pass(1)
+    await pass(1)
+    await pass(1)
+    expect(asked()).toBe(1)
+    await say("runs/1", examples.run)
+    await pass(1)
+    await pass(1)
+    expect(asked()).toBe(2)
+    expect(now().about.ended).toBeUndefined()
+  })
+
+  it("ends when the lead says it is over, and goes on when asked", async () => {
+    const { store, now, say, pass, sent } = await underway({}, () => [])
+    await store.approve(now())
+    await say("finish", examples.finish)
+    await pass(1)
+    expect(now().about.ended?.why).toBe(examples.finish.text)
+    await store.resume(now())
+    await pass(1)
+    expect(now().about.ended).toBeUndefined()
+    expect(now().finish).toBeUndefined()
+    expect(sent().some((each) => String(each.params.text).startsWith("Go on"))).toBe(true)
   })
 })

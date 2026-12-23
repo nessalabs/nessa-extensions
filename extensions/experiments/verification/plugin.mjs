@@ -1,12 +1,12 @@
 /**
  * node extensions/experiments/verification/plugin.mjs [--browser chromium|webkit]
  *
- * Node 24, after pnpm build. Drives the built plugin page through its own
- * bridge, in a frame sandboxed as Nessa's is: settings, making an experiment,
- * its chat opened, records arriving while it is open, a record repaired, and deleting it. The
- * host here answers `nessa/call` from memory and plays the agent; it stands
- * for the bridge's messages, not for Nessa's rules. Both engines run unless
- * one is named, and a missing one fails the run.
+ * Node 24, after pnpm build. Drives the built plugin page in a frame sandboxed as Nessa's is: settings, an experiment from its
+ * goal to a run it kept, with a question answered and the plan approved on the
+ * way, a record repaired, a piece drawn in its own frame, stopping, and
+ * deleting it. The host here answers from memory and plays the agent, and
+ * the page is given a stand-in for Nessa's client; neither is Nessa's rules. Both
+ * engines run unless one is named, and a missing one fails the run.
  */
 import { createServer } from "node:http"
 import { readdir, readFile } from "node:fs/promises"
@@ -20,8 +20,56 @@ const page = await readFile(join(here, "../dist/plugin/index.html"), "utf8")
 const named = process.argv.indexOf("--browser")
 const engines = named === -1 ? ["chromium", "webkit"] : [process.argv[named + 1]]
 
+/** Runs in the page, before it: what of Nessa's client the page uses, over `nessa/call`. */
+function client() {
+  let asked = 0
+  const waiting = new Map()
+  let hear = () => undefined
+  window.addEventListener("message", ({ source, data }) => {
+    if (source !== parent) return
+    if (data.method === "nessa/app-context") hear(data.params)
+    const { resolve, reject } = waiting.get(data.id) ?? {}
+    if (data.error) reject(Object.assign(new Error(), { code: data.error.message }))
+    else resolve?.(data.result)
+  })
+  const post = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*")
+  const ask = (method, params) =>
+    new Promise((resolve, reject) => {
+      asked += 1
+      waiting.set(asked, { resolve, reject })
+      post({ id: asked, method, params })
+    })
+  const call = (method) => (params) => ask("nessa/call", { method, params })
+  window.nessa = {
+    theme: "dark",
+    refusal: (cause) => cause.code,
+    onContext: (handler) => {
+      hear = handler
+      post({ method: "nessa/ready" })
+    },
+    open: (what) => ask("nessa/open", what),
+    client: {
+      appRecords: {
+        list: call("record.list"),
+        read: call("record.read"),
+        write: call("record.write"),
+        delete: call("record.delete"),
+      },
+      conversation: {
+        list: call("conversation.list"),
+        read: (conversationId) => call("conversation.read")({ conversationId }),
+      },
+      stopThread: (conversationId, turn) =>
+        call("conversation.stop")({ conversationId, ...turn }),
+      createThread: call("conversation.create"),
+      sendMessage: (conversationId, text, ids) =>
+        call("conversation.send")({ conversationId, text, ...ids }),
+    },
+  }
+}
+
 /** Runs in the host window: Nessa's side of the bridge, and the agent. */
-function host({ html, examples }) {
+function host({ html, examples, client }) {
   const held = new Map()
   let revision = 0
   let deletions = 0
@@ -30,20 +78,32 @@ function host({ html, examples }) {
     held.set(key, { key, json: JSON.stringify(value), revision, conversationId })
     return { revision }
   }
+  const turns = new Map()
   const agent = (chat, text) => {
     const [about] = [...held.values()].filter((each) => each.key.endsWith("/about"))
     const at = about.key.slice(0, -"about".length)
-    if (text.startsWith("Some records you wrote")) {
-      write(`${at}runs/2`, { ...examples.run, outcome: "rejected" }, chat)
+    const says = (part, value) => write(`${at}${part}`, value, chat)
+    turns.set(chat, true)
+    if (text.startsWith("You lead an experiment")) says("questions/1", examples.question)
+    if (text.includes("Write the plan now")) {
+      says("plan", examples.plan)
+      says("document", examples.document)
+    }
+    if (text.startsWith("The person approved")) {
+      const saw = { answer: "It is on its way." }
+      says("plan", { ...examples.plan, baseline: { ...examples.baseline, saw } })
+      says("agents/wren", examples.agent)
+      says("runs/1", examples.run)
+      says("runs/2", { outcome: "won", summary: "A" })
+      says("pieces/1", examples.piece)
+      says("notes/1", examples.note)
       return
     }
-    setTimeout(() => write(`${at}plan`, examples.plan, chat), 500)
-    setTimeout(() => {
-      write(`${at}agents/a1`, examples.agent, chat)
-      write(`${at}runs/1`, examples.run, chat)
-      write(`${at}runs/2`, { outcome: "won", summary: "A" }, chat)
-      write(`${at}notes/1`, examples.note, chat)
-    }, 2_500)
+    if (text.startsWith("Some records you wrote")) {
+      says("runs/2", { ...examples.run, outcome: "rejected" })
+      return
+    }
+    turns.set(chat, false)
   }
   const answers = {
     "record.list": ({ after }) => {
@@ -68,12 +128,28 @@ function host({ html, examples }) {
       return { deleted }
     },
     "conversation.create": () => ({}),
+    "conversation.list": () => ({
+      conversations: [...turns].map(([conversationId, running]) => ({
+        conversationId,
+        running,
+      })),
+    }),
+    "conversation.read": ({ conversationId }) => ({
+      messages: turns.get(conversationId)
+        ? [{ executionId: "now", status: "running" }]
+        : [],
+    }),
+    "conversation.stop": ({ conversationId }) => {
+      turns.set(conversationId, false)
+      return {}
+    },
     "conversation.send": ({ conversationId, text }) => {
       agent(conversationId, text)
       return {}
     },
   }
   window.held = held
+  window.turns = turns
   const frame = document.createElement("iframe")
   frame.setAttribute("sandbox", "allow-scripts")
   frame.style.cssText = "width:100%;height:860px;border:0"
@@ -96,6 +172,7 @@ function host({ html, examples }) {
   })
   frame.srcdoc =
     '<style id="nessa-host-tokens">:root{color-scheme:dark;--background:rgb(1, 2, 3)}</style>' +
+    `<script>(${client})()</script>` +
     html
   document.body.append(frame)
 }
@@ -130,54 +207,69 @@ try {
     // Before the examples' own times: nothing in an experiment predates it.
     await window.clock.install({ time: "2026-01-05T09:00:00Z" })
     await window.goto(`http://127.0.0.1:${server.address().port}`)
-    await window.evaluate(host, { html: page, examples })
+    await window.evaluate(host, {
+      html: page,
+      examples,
+      client: String(client),
+    })
     const app = window.frameLocator("iframe")
     const press = (label) => app.getByRole("button", { name: label, exact: true }).click()
 
-    await app.getByText("No experiments yet").waitFor()
-    const look = await app.locator(".plugin").evaluate((plugin) => ({
-      mode: document.body.dataset.nessaMode,
-      background: getComputedStyle(plugin).backgroundColor,
+    await app.getByText("Find out what works").waitFor()
+    const look = await app.locator("body").evaluate((body) => ({
+      mode: body.dataset.nessaMode,
+      background: getComputedStyle(body).backgroundColor,
     }))
     if (look.mode !== "dark" || look.background !== "rgb(1, 2, 3)")
       throw new Error(`Nessa's look is not the page's: ${JSON.stringify(look)}`)
     await press("Settings")
-    await app.getByLabel(/Instructions for every/).fill("Never push to main.")
+    await app.getByLabel("Told to every new experiment").fill("Never push to main.")
     await press("Save")
     await app.getByText("Saved").waitFor()
-    await press("Back")
+    await press("Experiments")
 
     await press("New experiment")
-    await app.getByLabel(/What to improve/).fill("More cases pass.")
-    await app.getByLabel("Name").fill("Raise the pass rate")
-    await app.getByLabel("Name").press("Enter")
-    await app.getByText(/The agent is planning/).waitFor()
+    await app.locator(".big-ask").fill("Answer more questions correctly.")
+    await press("Continue")
+    await app.getByText(examples.question.text).waitFor()
+    await app.getByRole("radio", { name: "Both" }).click()
+    await press("Answer")
+    await app.getByRole("radio").first().waitFor({ state: "detached" })
+    await app.getByRole("heading", { name: "Who works on it?" }).waitFor()
+    await press("Continue")
+    await app.getByRole("switch", { name: "Number of runs" }).waitFor()
+    await press("Write the plan")
+    await app.getByText(examples.document.parts[0].text).waitFor()
+    await press("Approve and start")
 
-    await press("Open chat")
+    await app.getByText(examples.note.text).waitFor()
+    const piece = app.frameLocator("iframe").last()
+    await piece.getByText(examples.run.saw.answer).waitFor()
+    await press("Chat")
     await window.waitForFunction(
       () =>
         globalThis.opened?.kind === "chat" &&
-        typeof globalThis.opened.conversationId === "string" &&
-        globalThis.opened.conversationId !== "" &&
         [...globalThis.held.values()].some(
           ({ json }) => JSON.parse(json).chat === globalThis.opened.conversationId,
         ),
     )
-    await press("Delete experiment")
-    await app.getByRole("tab", { name: "Overview" }).waitFor()
-    await press("Keep")
-    await app.getByText(examples.note.text).waitFor()
-    await app.getByText("1 record can't be shown").click()
-    await press("Ask the agent to fix them")
-    await app.getByText("1 record can't be shown").waitFor({ state: "detached" })
-    await app.getByRole("tab", { name: "Runs" }).click()
-    await app.getByRole("button", { name: /^Run 2\b/ }).waitFor()
+    await app.getByText("1 thing an agent wrote can't be shown").click()
+    await press("Ask the lead to fix them")
+    await app.getByText(/can't be shown/).waitFor({ state: "detached" })
+    await app.getByRole("tab", { name: /Runs/ }).click()
+    await press("Show run 2")
+    await press("Open run 2")
+    await app.getByRole("heading", { name: examples.run.summary }).waitFor()
+    await press("Answer more questions correctly")
 
-    await press("Back to all experiments")
-    await app.getByRole("button", { name: /Raise the pass rate.*2 runs/ }).click()
+    await press("Stop")
+    await press("Stop it")
+    await app.getByText(/^Finished/).waitFor()
+    if (await window.evaluate(() => [...globalThis.turns.values()].some(Boolean)))
+      throw new Error("An agent still works after the stop.")
     await press("Delete experiment")
     await press("Delete")
-    await app.getByText("No experiments yet").waitFor()
+    await app.getByText("Find out what works").waitFor()
     const left = await window.evaluate(() => [...globalThis.held.keys()])
     if (left.join() !== "settings") throw new Error(`Left behind: ${left.join()}`)
     if (errors.length > 0) throw new Error(errors.join("\n"))

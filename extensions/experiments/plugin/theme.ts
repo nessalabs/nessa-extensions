@@ -1,11 +1,11 @@
 /**
- * Nessa's look, followed. Nessa writes its theme and tokens into the page's
- * `:root` before the page's own styles, and says them again in
- * `nessa/host-context` when they change. The defaults sit in a
- * cascade layer (`app/tokens.css`), so what Nessa writes wins; the page holds the
- * result on `body`, where the dark defaults also apply for the tokens Nessa
- * does not send, such as the chart's.
+ * Nessa's look, followed. Nessa keeps its tokens in the page's `:root`, in a
+ * style of its own in the head. The defaults sit in a cascade layer
+ * (`app/tokens.css`), so what Nessa writes wins; the page holds the result on
+ * `body`, where the dark defaults also apply for the tokens Nessa does not
+ * send, such as the chart's.
  */
+import type { Nessa } from "./host.ts"
 
 /** The tokens both Nessa and this page name. */
 const shared = [
@@ -16,31 +16,24 @@ const shared = [
   "--nessa-font-sans",
 ] as const
 
-function apply(body: HTMLElement, theme: unknown, valueOf: (name: string) => unknown) {
-  if (theme === "dark" || theme === "light") {
-    body.dataset.nessaMode = theme
-    body.style.colorScheme = theme
+export function followTheme(
+  nessa: Pick<Nessa, "theme">,
+  { body, head, documentElement }: Document,
+): void {
+  const wear = () => {
+    body.dataset.nessaMode = nessa.theme
+    body.style.colorScheme = nessa.theme
+    const written = getComputedStyle(documentElement)
+    for (const name of shared) {
+      const value = written.getPropertyValue(name)
+      if (value.trim() !== "") body.style.setProperty(name, value)
+    }
   }
-  for (const name of shared) {
-    const value = valueOf(name)
-    if (typeof value === "string" && value.trim() !== "")
-      body.style.setProperty(name, value)
-  }
-}
-
-export function followTheme(self: Window, parent: Window): void {
-  const { body, documentElement } = self.document
-  const written = self.getComputedStyle(documentElement)
-  apply(body, written.colorScheme, (name) => written.getPropertyValue(name))
-  self.addEventListener("message", (event: MessageEvent<unknown>) => {
-    const message = event.data as {
-      method?: unknown
-      params?: { theme?: unknown; tokens?: Readonly<Record<string, unknown>> }
-    } | null
-    if (event.source !== parent || message?.method !== "nessa/host-context") return
-    const tokens = message.params?.tokens ?? {}
-    apply(body, message.params?.theme, (name) =>
-      Object.hasOwn(tokens, name) ? tokens[name] : undefined,
-    )
+  wear()
+  // Nessa rewrites its style there when the theme or a token changes.
+  new MutationObserver(wear).observe(head, {
+    childList: true,
+    characterData: true,
+    subtree: true,
   })
 }
