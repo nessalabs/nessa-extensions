@@ -1254,6 +1254,31 @@ describe("an experiment on a rented machine", () => {
     return { all, store: again.store, now }
   }
 
+  it("gives back what was rented for a paused one by a page that is gone", async () => {
+    const all = await rented()
+    await all.store.approve(all.now())
+    await all.store.pause(all.now())
+    await all.store.giveBack(all.now())
+    const { compute } = all.host.client
+    if (compute === undefined) throw new Error("nothing to rent with")
+    const { start } = compute
+    compute.start = async (params) => {
+      await start(params)
+      return new Promise(() => undefined)
+    }
+    void all.store.resume(all.now(), true)
+    await quiet()
+    const again = opened(all.host, all.clock)
+    again.store.watch()
+    await quiet()
+    expect(all.machines.size).toBe(1)
+    all.clock.now += 47 * 60_000
+    again.later.at(-1)?.run()
+    await quiet()
+    await quiet()
+    expect(all.machines.size).toBe(0)
+  })
+
   it("goes on only with a machine that answered", async () => {
     const { all, store, now } = await reloaded(() => undefined)
     const told = all.sent().length

@@ -232,6 +232,8 @@ const gone = new Set(["not_found", "conversation_not_found", "conversation_delet
 const refusedWith = (cause: unknown, codes: ReadonlySet<string>) =>
   cause instanceof Failed && codes.has(cause.code ?? "")
 
+const unstopped = "Its machine could not be stopped yet."
+
 /** What a write answers when another window wrote first. */
 const changed = new Set(["app_record_conflict"])
 
@@ -813,8 +815,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
           if (await worksOn(id, machine)) unused.delete(machine.group)
           else await stopMachine(left).catch(() => undefined)
         }
-        if (unused.has(machine.group))
-          stick(id, `Its machine could not be stopped yet. ${failureText(after)}`)
+        if (unused.has(machine.group)) stick(id, `${unstopped} ${failureText(after)}`)
       }
       throw cause
     }
@@ -920,7 +921,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       await drop({ id: entry.id, about, revision })
     } catch (cause) {
       if (!refusedWith(cause, changed))
-        stick(entry.id, `Its machine could not be stopped yet. ${failureText(cause)}`)
+        stick(entry.id, `${unstopped} ${failureText(cause)}`)
     }
   }
 
@@ -935,6 +936,9 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     const { ended, step, place } = entry.about
     if (machine.dropped !== undefined) return true
     if (underWay(entry)) return place === undefined
+    // Whoever rented it is gone, and nobody can go on with it.
+    if (machine.unanswered === true && timing.now() - machine.from > rentsWithin)
+      return true
     if (unused.has(machine.group) || timing.now() >= machine.until) return true
     if (moneyHit(experimentOf(entry, shown.chats, timing.now())) !== undefined)
       return true
@@ -999,6 +1003,9 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       const { about, id } = entry
       const paused = about.clock !== undefined && about.clock.since === undefined
       const { machine } = about
+      // Another window may have stopped it since.
+      if (!isOwed(machine) && shown.stuck.get(id)?.startsWith(unstopped) === true)
+        stick(id, undefined)
       if (
         !entry.broken &&
         !busy.has(id) &&
@@ -1013,7 +1020,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
           stick(id, undefined)
         } catch (cause) {
           if (!refusedWith(cause, changed))
-            stick(id, `Its machine could not be stopped yet. ${failureText(cause)}`)
+            stick(id, `${unstopped} ${failureText(cause)}`)
         }
         continue
       }
