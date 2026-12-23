@@ -27,8 +27,8 @@ import {
   type Experiment,
 } from "../view.ts"
 import { Art } from "./art.tsx"
-import { Spark, useWidth } from "./charts.tsx"
-import { Choose, Faces, Icon, Pill } from "./parts.tsx"
+import { Spark } from "./charts.tsx"
+import { Choose, Faces, Icon } from "./parts.tsx"
 
 /** Where it stands, for its card. */
 export function standing(experiment: Experiment): string {
@@ -155,14 +155,13 @@ function DoneCard({ experiment, now, onOpen }: Each) {
       <span className="sheet">
         <span className="t">{entry.about.title}</span>
         {metric === undefined || score === undefined ? null : (
-          <span className="result">
-            <span className="big">{written(metric, score)}</span>
-            {gained === undefined ? null : <span className="num good">{gained}</span>}
-          </span>
+          <span className="big">{written(metric, score)}</span>
         )}
         <span className="tail">
           <Faces members={members} size={20} />
-          <span className="sub">{counted(settled.length, "run")}</span>
+          <span className={gained === undefined ? "sub" : "num good"}>
+            {gained ?? counted(settled.length, "run")}
+          </span>
           <span className="sub end1">{moved(experiment, now)}</span>
         </span>
       </span>
@@ -282,21 +281,15 @@ export function ListScreen({
   readonly onNew: () => void
   readonly onSettings: () => void
 }) {
-  const [ref, room] = useWidth()
-  const slim = room > 0 && room < 860
   const { counts, underWay, finished } = shelfOf(experiments, state)
   const set = (change: Partial<ShelfState>) => onState({ ...state, ...change })
   const offered = groups
     .filter(({ id }) => id === "all" || id === state.show || counts[id] > 0)
-    .map((each) => ({
-      ...each,
-      count: counts[each.id],
-      calls: each.id === "you" && counts.you > 0,
-    }))
+    .map(({ id, name }) => ({ id, name: `${name} ${counts[id]}` }))
   const both = underWay.length > 0 && finished.length > 0
   const none = underWay.length === 0 && finished.length === 0
   return (
-    <section ref={ref} className="view" aria-label="Experiments">
+    <section className="view" aria-label="Experiments">
       <header className="head">
         <div>
           <h1>Experiments</h1>
@@ -326,7 +319,7 @@ export function ListScreen({
           </p>
         </div>
       ) : (
-        <div className={slim ? "tools shelves slim" : "tools shelves"}>
+        <div className="tools shelves">
           <label className="find">
             <Icon name="find" />
             <input
@@ -341,25 +334,12 @@ export function ListScreen({
               }}
             />
           </label>
-          {slim ? (
-            <Choose
-              label="Show"
-              value={state.show}
-              options={offered.map(({ id, name, count }) => ({
-                id,
-                name: `${name} ${count}`,
-              }))}
-              onChange={(show) => set({ show })}
-            />
-          ) : (
-            <Pill
-              small
-              label="Show"
-              value={state.show}
-              options={offered}
-              onChange={(show) => set({ show })}
-            />
-          )}
+          <Choose
+            label="Show"
+            value={state.show}
+            options={offered}
+            onChange={(show) => set({ show })}
+          />
           <Choose
             label="Order"
             value={state.sort}

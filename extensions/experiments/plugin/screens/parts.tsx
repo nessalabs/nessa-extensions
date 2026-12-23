@@ -198,8 +198,6 @@ export function Pill<Id extends string>({
     readonly id: Id
     readonly name: string
     readonly count?: number
-    /** Whether it is the person's turn there. */
-    readonly calls?: boolean
   }[]
   readonly value: Id
   readonly onChange: (id: Id) => void
@@ -255,7 +253,6 @@ export function Pill<Id extends string>({
               : { "aria-pressed": on })}
             onClick={() => onChange(each.id)}
           >
-            {each.calls === true ? <s aria-hidden="true" /> : null}
             {each.name}
             {each.count === undefined ? null : <b className="num">{each.count}</b>}
           </button>
