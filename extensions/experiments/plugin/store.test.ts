@@ -81,8 +81,9 @@ function nessa(
       conversation: {
         list: () => answer("conversation.list"),
         read: (conversationId) => answer("conversation.read", { conversationId }),
-        stop: (turn) => answer("conversation.stop", turn),
       },
+      stopThread: (conversationId, turn) =>
+        answer("conversation.stop", { conversationId, ...turn }),
       createThread: (chat) => answer("conversation.create", chat),
       sendMessage: (conversationId, text, ids) =>
         answer("conversation.send", { conversationId, text, ...ids }),

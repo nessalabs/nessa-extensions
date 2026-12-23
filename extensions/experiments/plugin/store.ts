@@ -368,9 +368,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       await inWords(nessa.client.conversation.read(chat)),
     ))
       try {
-        await inWords(
-          nessa.client.conversation.stop({ conversationId: chat, executionId }),
-        )
+        await inWords(nessa.client.stopThread(chat, { executionId }))
       } catch (cause) {
         // It ended by itself in between.
         if (!(cause instanceof Failed && over.has(cause.code ?? ""))) throw cause

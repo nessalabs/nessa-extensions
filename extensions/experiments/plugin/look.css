@@ -1528,6 +1528,9 @@ p {
   align-items: flex-start;
   gap: 16px;
 }
+.id:not(:has(.goal)) {
+  align-items: center;
+}
 .head .acts {
   padding-top: 6px;
 }

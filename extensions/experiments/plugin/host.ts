@@ -34,11 +34,11 @@ export interface Nessa {
     readonly conversation: {
       list(): Promise<unknown>
       read(conversationId: string): Promise<unknown>
-      stop(turn: {
-        readonly conversationId: string
-        readonly executionId: string
-      }): Promise<unknown>
     }
+    stopThread(
+      conversationId: string,
+      turn: { readonly executionId: string },
+    ): Promise<unknown>
     createThread(chat: NewChat): Promise<unknown>
     sendMessage(
       conversationId: string,

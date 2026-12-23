@@ -58,8 +58,9 @@ function client() {
       conversation: {
         list: call("conversation.list"),
         read: (conversationId) => call("conversation.read")({ conversationId }),
-        stop: call("conversation.stop"),
       },
+      stopThread: (conversationId, turn) =>
+        call("conversation.stop")({ conversationId, ...turn }),
       createThread: call("conversation.create"),
       sendMessage: (conversationId, text, ids) =>
         call("conversation.send")({ conversationId, text, ...ids }),
