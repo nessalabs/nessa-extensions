@@ -29,6 +29,7 @@ const paths = {
   close: "m4 4 8 8m0-8-8 8",
   find: "M7 2.8a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4zm3.1 7.3 3.1 3.1",
   ask: "M2.8 3.2h10.4v7.3H8l-3 2.6v-2.6H2.8z",
+  sliders: "M3 5h5m3 0h2M3 11h2m3 0h5M9.5 3.5v3M6.5 9.5v3",
   grid: "M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM9 9h4v4H9z",
   list: "M3 4h10M3 8h10M3 12h10",
   settings:
@@ -40,6 +41,49 @@ export function Icon({ name }: { readonly name: IconName }) {
   return (
     <svg className="i" viewBox="0 0 16 16" aria-hidden="true">
       <path d={paths[name]} />
+    </svg>
+  )
+}
+
+/** Larger signs of two tones: a soft shape, and what is drawn on it. */
+const signs = {
+  ask: [
+    "M7 4h10a4 4 0 0 1 4 4v5a4 4 0 0 1-4 4h-4.6L8 20.6V17H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4z",
+    "M8 10.6h.01M12 10.6h.01M16 10.6h.01",
+  ],
+  document: [
+    "M8 2.5h6.2L19.5 8v10.5a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3v-13a3 3 0 0 1 3-3z",
+    "M8.8 12h6.4M8.8 16h4",
+  ],
+  sliders: [
+    "M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4z",
+    "M7.5 9.5h9M7.5 14.5h9M14 8v3M10 13v3",
+  ],
+  play: ["M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19z", "M10.2 8.6v6.8l5.4-3.4z"],
+  pencil: [
+    "M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4z",
+    "m8 16 .7-3 6-6 2.3 2.3-6 6z",
+  ],
+  flask: [
+    "M9.5 3h5v6l5 8.6A2.3 2.3 0 0 1 17.5 21h-11a2.3 2.3 0 0 1-2-3.4l5-8.6z",
+    "M8.5 3h7M7.5 15.5h9",
+  ],
+} as const
+export type SignName = keyof typeof signs
+
+export function Sign({
+  name,
+  calls,
+}: {
+  readonly name: SignName
+  /** Whether it is the person's turn. */
+  readonly calls: boolean
+}) {
+  const [shape, drawing] = signs[name]
+  return (
+    <svg className={calls ? "sign calls" : "sign"} viewBox="0 0 24 24" aria-hidden="true">
+      <path className="shape" d={shape} />
+      <path d={drawing} />
     </svg>
   )
 }
