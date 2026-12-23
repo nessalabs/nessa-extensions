@@ -309,9 +309,12 @@ export function suggested(
 export const isOwed = (held: Machine | undefined): held is Machine =>
   held !== undefined && held.stopped === undefined
 
-/** Whether work can be done on it: it was not given back, and has time left. */
+/** Whether work can be done on it: it is known to be there, nobody gives it back, and it has time left. */
 export const isLive = (held: Machine | undefined, now: number): held is Machine =>
-  isOwed(held) && held.dropped === undefined && now < held.until
+  isOwed(held) &&
+  held.unanswered === undefined &&
+  held.dropped === undefined &&
+  now < held.until
 
 /** The name of an experiment's machine. Nothing else goes by a name like it. */
 export const groupOf = (id: string, number: number) => `xp-${id}-${number}`

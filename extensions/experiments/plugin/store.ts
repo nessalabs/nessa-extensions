@@ -210,6 +210,8 @@ const chatsEvery = 4_000
 const machinesEvery = 15_000
 /** How long renting may take: until then another window may still be at it. */
 const rentsWithin = 46 * 60_000
+/** How long after its time Nessa or the provider has ended a machine at the latest. */
+const endsWithin = 300_000
 /** How long a provider may take to list a machine it just started. */
 const listedWithin = 120_000
 /** How long agents may be at rest, after the last word to them, before they are asked to go on. */
@@ -229,6 +231,9 @@ const gone = new Set(["not_found", "conversation_not_found", "conversation_delet
 
 const refusedWith = (cause: unknown, codes: ReadonlySet<string>) =>
   cause instanceof Failed && codes.has(cause.code ?? "")
+
+/** What a write answers when another window wrote first. */
+const changed = new Set(["app_record_conflict"])
 
 /** Why no machine can be running for this page: nothing to rent with, or never let to. */
 const noMachines = new Set([
@@ -516,7 +521,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       return { id, about: made, revision: await write(key, made, revision) }
     } catch (cause) {
       // It was heard. Still owed, it goes out again under the same ids.
-      if (refusedWith(cause, new Set(["app_record_conflict"]))) await hushed(id, chat)
+      if (refusedWith(cause, changed)) await hushed(id, chat)
       return { id, about: made, revision }
     }
   }
@@ -674,12 +679,12 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       )
       none = machineStop.safeParse(answer).data?.stopped === 0
     } catch (cause) {
-      // An account can be signed out while a machine runs. It is out of reach
-      // then, and ends at its time.
-      const reach = refusedWith(cause, new Set(["compute_not_connected"]))
+      // An account can be signed out, or the permission taken back, while a
+      // machine runs. It is out of reach then, and ends at its time.
+      const reach = refusedWith(cause, noMachines)
       if (
         !refusedWith(cause, new Set(["compute_not_found"])) &&
-        !(reach && timing.now() >= held.until)
+        !(reach && timing.now() >= held.until + endsWithin)
       )
         throw cause
       none = true
@@ -693,7 +698,10 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     setMachine(held.group, undefined)
     unused.delete(held.group)
     if (!none) return now
-    return held.unanswered === true ? held.from : Math.min(now, held.until)
+    // One that had all its time may well have run unseen, and is counted.
+    return held.unanswered === true && now < held.until
+      ? held.from
+      : Math.min(now, held.until)
   }
 
   const droppedNow = (machine: Machine): Machine => ({
@@ -800,7 +808,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       try {
         await drop({ id, about: { ...about, machine: left }, revision })
       } catch (after) {
-        if (refusedWith(after, new Set(["app_record_conflict"]))) {
+        if (refusedWith(after, changed)) {
           // It changed since: what it is now decides, not what it was.
           if (await worksOn(id, machine)) unused.delete(machine.group)
           else await stopMachine(left).catch(() => undefined)
@@ -911,7 +919,8 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     try {
       await drop({ id: entry.id, about, revision })
     } catch (cause) {
-      stick(entry.id, `Its machine could not be stopped yet. ${failureText(cause)}`)
+      if (!refusedWith(cause, changed))
+        stick(entry.id, `Its machine could not be stopped yet. ${failureText(cause)}`)
     }
   }
 
@@ -994,6 +1003,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
         !entry.broken &&
         !busy.has(id) &&
         isOwed(machine) &&
+        timing.now() - (machine.dropped ?? 0) > restingFor &&
         nobodyUses(entry, machine) &&
         timing.now() - (tried.get(machine.group) ?? 0) > restingFor
       ) {
@@ -1002,7 +1012,8 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
           await alone(entry, () => giveBack(entry))
           stick(id, undefined)
         } catch (cause) {
-          stick(id, `Its machine could not be stopped yet. ${failureText(cause)}`)
+          if (!refusedWith(cause, changed))
+            stick(id, `Its machine could not be stopped yet. ${failureText(cause)}`)
         }
         continue
       }
@@ -1018,6 +1029,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       }
       if (
         about.ended?.open === true &&
+        timing.now() - about.ended.at > restingFor &&
         timing.now() - (tried.get(id) ?? 0) > restingFor
       ) {
         tried.set(id, timing.now())
@@ -1272,10 +1284,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
         const text =
           unheard && machine !== undefined
             ? `${remachined(start.text, machine)}\n\n${relimited(limits)}`
-            : continuing(
-                limits,
-                renews || machine?.unanswered === true ? machine : undefined,
-              )
+            : continuing(limits, renews ? machine : undefined)
         const { owed: _start, ...without } = kept.about
         const from = start === undefined ? kept : { ...kept, about: without }
         const go = () =>
@@ -1301,7 +1310,13 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
         // Said to be over first, so that no window asks its agents to go on.
         if (underWay(entry)) await close(entry, "It is being deleted.")
         await halt(entry)
-        await stopMachinesOf(entry)
+        try {
+          await stopMachinesOf(entry)
+        } catch (cause) {
+          // Another window may be giving the machine back just then.
+          if (!refusedWith(cause, changed)) throw cause
+          await stopMachinesOf(entry)
+        }
         for (const key of entry.keys) await inWords(records.delete({ key }))
       })
       void read()

@@ -1226,4 +1226,66 @@ describe("an experiment on a rented machine", () => {
     await quiet()
     expect(all.machines.size).toBe(0)
   })
+
+  /** One that went on, whose page was loaded again before its machine was answered. */
+  const reloaded = async (left: (all: Awaited<ReturnType<typeof rented>>) => void) => {
+    const all = await rented()
+    await all.store.approve(all.now())
+    await all.store.end(all.now(), "Enough")
+    const { compute } = all.host.client
+    if (compute === undefined) throw new Error("nothing to rent with")
+    const { start } = compute
+    compute.start = async (params) => {
+      await start(params)
+      return new Promise(() => undefined)
+    }
+    void all.store.resume(all.now(), true)
+    await quiet()
+    compute.start = start
+    left(all)
+    const again = opened(all.host, all.clock)
+    again.store.watch()
+    await quiet()
+    const now = () => {
+      const [entry] = listed(again.store)
+      if (entry === undefined) throw new Error("nothing is listed")
+      return entry
+    }
+    return { all, store: again.store, now }
+  }
+
+  it("goes on only with a machine that answered", async () => {
+    const { all, store, now } = await reloaded(() => undefined)
+    const told = all.sent().length
+    await expect(store.resume(now(), false)).rejects.toThrow(/rent another/)
+    await store.resume(now(), true)
+    expect([...all.machines]).toEqual([`xp-${now().id}-3`])
+    const texts = all
+      .sent()
+      .slice(told)
+      .map((each) => String(each.params.text))
+    expect(texts).toHaveLength(1)
+    expect(texts[0]).toContain(`group "xp-${now().id}-3"`)
+  })
+
+  it("counts a machine that may have run its whole time unseen", async () => {
+    const { all, store, now } = await reloaded((each) => {
+      each.clock.now += 8_000_000
+      each.machines.clear()
+    })
+    await store.giveBack(now()).catch(() => undefined)
+    all.clock.now += 180_000
+    await store.giveBack(now())
+    const { machine } = now().about
+    expect(machine?.stopped).toBe(machine?.until)
+  })
+
+  it("can be deleted without the permission once its machine's time is long up", async () => {
+    const all = await rented()
+    await all.store.approve(all.now())
+    all.refuse("compute.stop", "forbidden")
+    await expect(all.store.remove(all.now())).rejects.toBeInstanceOf(Failed)
+    all.clock.now += 7_200_000 + 300_000
+    await all.store.remove(all.now())
+  })
 })

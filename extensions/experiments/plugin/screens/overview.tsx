@@ -437,7 +437,9 @@ function MachineCard({
                 ? "Rented"
                 : machineWords[machineState]
               : owed
-                ? "Waiting to hear that it stopped"
+                ? held.unanswered === true && held.dropped === undefined
+                  ? "Starting"
+                  : "Waiting to hear that it stopped"
                 : "Given back"}
           </dd>
         </div>
