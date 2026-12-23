@@ -1031,4 +1031,57 @@ describe("an experiment on a rented machine", () => {
     await all.store.remove(all.now())
     expect([...all.machines]).toEqual(["xp-another-1"])
   })
+
+  it("keeps a start nobody heard until another machine is there to name", async () => {
+    const all = await rented()
+    all.refuse("conversation.send", "unavailable")
+    await all.store.approve(all.now())
+    await all.pass(125)
+    all.refuse("conversation.send", undefined)
+    all.refuse("compute.start", "compute_no_room")
+    await expect(all.store.resume(all.now(), true)).rejects.toBeInstanceOf(Failed)
+    expect(all.now().about.owed?.text).toContain("The person approved the plan")
+    all.refuse("compute.start", undefined)
+    await all.store.resume(all.now(), true)
+    const text = String(all.sent().at(-1)?.params.text)
+    expect(text).toContain("The person approved the plan")
+    expect(text.match(/group "[^"]+"/g)).toEqual([
+      `group "${all.now().about.machine?.group}"`,
+    ])
+  })
+
+  it("leaves its machine to another window that works on it already", async () => {
+    const all = await rented()
+    await all.store.approve(all.now())
+    await all.store.end(all.now(), "Enough")
+    const { ended: _over, ...about } = all.now().about
+    const going = all.store.resume(all.now(), true)
+    all.refuse("compute.start", "compute_uncertain")
+    const machine = {
+      ...about.machine,
+      stopped: undefined,
+      group: `xp-${all.now().id}-2`,
+      number: 2,
+      from: all.clock.now,
+      until: all.clock.now + 7_200_000,
+    }
+    await all.say("about", {
+      ...about,
+      machine,
+      clock: { spent: 0, since: all.clock.now },
+    })
+    await going.catch(() => undefined)
+    expect([...all.machines]).toEqual([machine.group])
+  })
+
+  it("keeps one that was written over while its machines can't be listed", async () => {
+    const all = await rented()
+    await all.store.approve(all.now())
+    await all.say("about", { title: "Mine now" })
+    await all.pass(1)
+    all.refuse("compute.groups", "compute_unavailable")
+    await expect(all.store.remove(all.now())).rejects.toBeInstanceOf(Failed)
+    all.refuse("compute.groups", "forbidden")
+    await all.store.remove(all.now())
+  })
 })

@@ -36,12 +36,12 @@ import {
   bytesOf,
   changing,
   continuing,
-  machineText,
   maxMessageBytes,
   nudging,
   opening,
   planning,
   relimited,
+  remachined,
   repairRequest,
   suggesting,
 } from "./brief.ts"
@@ -219,6 +219,13 @@ const gone = new Set(["not_found", "conversation_not_found", "conversation_delet
 
 const refusedWith = (cause: unknown, codes: ReadonlySet<string>) =>
   cause instanceof Failed && codes.has(cause.code ?? "")
+
+/** Why no machine can be running for this page: nothing to rent with, or never let to. */
+const noMachines = new Set([
+  "compute_not_configured",
+  "compute_not_connected",
+  "forbidden",
+])
 
 /** How long a chat takes at most to be known here as another experiment's. */
 const claimedWithin = 5_000
@@ -694,40 +701,61 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     const about: About = { ...kept.about, machine }
     revision = await write(key, about, revision)
     const rented = { id, about, revision }
-    return using(rented, async () => {
-      const group = await inWords(
-        compute().start({
-          cloud: machine.cloud,
-          group: machine.group,
-          size: 1,
-          shape: place.shape,
-          seconds,
-        }),
-      )
-      setMachine(machine.group, stateOf(group))
-      return rented
-    })
+    return using(
+      rented,
+      async () => {
+        const group = await inWords(
+          compute().start({
+            cloud: machine.cloud,
+            group: machine.group,
+            size: 1,
+            shape: place.shape,
+            seconds,
+          }),
+        )
+        setMachine(machine.group, stateOf(group))
+        return rented
+      },
+      false,
+    )
+  }
+
+  /** Whether agents were set to work on this machine, as far as can be read. */
+  const worksOn = async (id: string, { group }: Machine) => {
+    const read = await records.read({ key: `${root}${id}/about` }).catch(() => undefined)
+    const now = aboutRead(read?.record)
+    return (
+      now?.machine?.group === group &&
+      now.step === undefined &&
+      now.ended === undefined &&
+      now.clock?.since !== undefined
+    )
   }
 
   /**
    * Does what a rented machine is for. When that fails the machine is stopped,
-   * and never paid for unseen: `keep` tries again for as long as it takes.
+   * and never paid for unseen: `keep` tries again for as long as it takes. Only
+   * when another window set agents to work on it meanwhile, it is theirs.
    */
   const using = async <Value>(
     { id, about, revision }: Kept,
     begin: () => Promise<Value>,
+    started = true,
   ): Promise<Value> => {
     try {
       return await begin()
     } catch (cause) {
       const { machine } = about
-      if (isOwed(machine)) {
+      if (isOwed(machine) && !(await worksOn(id, machine))) {
         unused.set(machine.group, machine)
         try {
           const { at, none } = await stopMachine(machine)
           await write(
             `${root}${id}/about`,
-            { ...about, machine: { ...machine, stopped: none ? machine.from : at } },
+            {
+              ...about,
+              machine: { ...machine, stopped: none && !started ? machine.from : at },
+            },
             revision,
           )
         } catch (after) {
@@ -864,18 +892,17 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     const { record } = await inWords(records.read({ key: `${root}${entry.id}/about` }))
     const kept = record === undefined ? undefined : machineOf(entry.id, record)
     const machine = kept ?? entry.about.machine
-    if (isOwed(machine))
-      try {
-        await stopMachine(machine)
-      } catch (cause) {
-        // Without the permission it can't be asked, and its time is up anyway.
-        const barred = refusedWith(cause, new Set(["forbidden"]))
-        if (!barred || timing.now() < machine.until) throw cause
-      }
+    if (isOwed(machine)) await stopMachine(machine)
     if (!entry.broken || nessa.client.compute === undefined) return
     const { compute: held } = nessa.client
     for (const cloud of clouds) {
-      const listed = await held.groups({ cloud }).catch(() => undefined)
+      let listed: unknown
+      try {
+        listed = await inWords(held.groups({ cloud }))
+      } catch (cause) {
+        if (refusedWith(cause, noMachines)) continue
+        throw cause
+      }
       for (const group of groupsOf(entry.id, listed))
         await stopMachine({ cloud, group, until: timing.now() })
     }
@@ -1146,21 +1173,26 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
         if (entry.finish !== undefined)
           await inWords(records.delete({ key: `${root}${entry.id}/finish` }))
         const worked = spent(entry)
-        // A start nobody heard names a machine that is gone: it is said anew.
-        const unheard = renews && owed?.begins === true ? owed.text : undefined
-        const { owed: _owed, ...without } = entry.about
         const asked = keptOf(entry)
-        const kept = renews
-          ? await rent(unheard === undefined ? asked : { ...asked, about: without })
-          : asked
+        // A start nobody heard names a machine that is gone: it is said anew.
+        const start = renews && owed?.begins === true ? owed : undefined
+        const unheard =
+          start !== undefined &&
+          !hasTurn(
+            await inWords(nessa.client.conversation.read(start.chat)),
+            start.execution,
+          )
+        const kept = renews ? await rent(asked) : asked
         const { machine } = kept.about
         const limits = limitsOf(kept.about)
         const text =
-          unheard === undefined || last === undefined || machine === undefined
-            ? continuing(limits, renews ? machine : undefined)
-            : `${unheard.replace(machineText(last), () => machineText(machine))}\n\n${relimited(limits)}`
+          unheard && machine !== undefined
+            ? `${remachined(start.text, machine)}\n\n${relimited(limits)}`
+            : continuing(limits, renews ? machine : undefined)
+        const { owed: _start, ...without } = kept.about
+        const from = start === undefined ? kept : { ...kept, about: without }
         const go = () =>
-          step(at(entry, kept), { text, begins: true }, ({ ended: _over, ...about }) => ({
+          step(at(entry, from), { text, begins: true }, ({ ended: _over, ...about }) => ({
             ...about,
             clock: { spent: worked, since: timing.now() },
           }))
