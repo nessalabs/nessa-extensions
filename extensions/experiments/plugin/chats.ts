@@ -5,10 +5,13 @@ function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-/** What `conversation.list` answers, by chat, or nothing when it is not that. */
-export function chatsListed(answer: unknown): Chats | undefined {
+/**
+ * What `conversation.list` answers, by chat, or nothing when it is not that.
+ * A list that left some out says nothing about those: they stay as in `held`.
+ */
+export function chatsListed(answer: unknown, held?: Chats): Chats | undefined {
   if (!isObject(answer) || !Array.isArray(answer.conversations)) return undefined
-  const chats = new Map<string, Chat>()
+  const chats = new Map<string, Chat>(answer.complete === false ? held : undefined)
   for (const each of answer.conversations as readonly unknown[]) {
     if (!isObject(each) || typeof each.conversationId !== "string") continue
     chats.set(each.conversationId, {
@@ -19,6 +22,25 @@ export function chatsListed(answer: unknown): Chats | undefined {
     })
   }
   return chats
+}
+
+/** The chats at work that are none of `known` and were made before `before`. */
+export function unclaimed(
+  answer: unknown,
+  known: ReadonlySet<string>,
+  before: number,
+): readonly string[] {
+  if (!isObject(answer) || !Array.isArray(answer.conversations)) return []
+  return (answer.conversations as readonly unknown[]).flatMap((each) =>
+    isObject(each) &&
+    each.running === true &&
+    typeof each.conversationId === "string" &&
+    !known.has(each.conversationId) &&
+    typeof each.createdAtMs === "number" &&
+    each.createdAtMs < before
+      ? [each.conversationId]
+      : [],
+  )
 }
 
 export function same(one: Chats, other: Chats | undefined): boolean {

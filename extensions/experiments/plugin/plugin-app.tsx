@@ -62,7 +62,10 @@ export function PluginApp({
   readonly store: Store
   readonly clock: Clock
 }) {
-  const { records, chats, trouble } = useSyncExternalStore(store.subscribe, store.shown)
+  const { records, chats, trouble, stuck } = useSyncExternalStore(
+    store.subscribe,
+    store.shown,
+  )
   const onScreen = useOnScreen()
   useEffect(() => (onScreen ? store.watch() : undefined), [onScreen, store])
   const now = useNow(clock, onScreen)
@@ -206,6 +209,11 @@ export function PluginApp({
       {trouble === undefined ? null : (
         <p className="stale" role="status">
           What is shown may be out of date. {trouble}
+        </p>
+      )}
+      {open === undefined || !stuck.has(open.entry.id) ? null : (
+        <p className="stale" role="status">
+          {stuck.get(open.entry.id)}
         </p>
       )}
       {page}

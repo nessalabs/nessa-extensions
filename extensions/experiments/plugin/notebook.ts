@@ -75,6 +75,18 @@ export type Limits = z.output<typeof limits>
 export const setupStep = z.enum(["team", "limits", "plan"])
 export type SetupStep = z.output<typeof setupStep>
 
+/** A message an agent is still to be given. It is kept before it is sent, so it is never lost. */
+const owed = z.strictObject({
+  chat: text,
+  text,
+  /** The ids it is sent with, however often. */
+  send: text,
+  execution: text,
+  /** Work starts with it, and so does the time. */
+  begins: z.boolean(),
+})
+export type Owed = z.output<typeof owed>
+
 /** What the page keeps of an experiment. */
 export const about = z.strictObject({
   title: text,
@@ -104,6 +116,7 @@ export const about = z.strictObject({
   ended: z.strictObject({ at: instant, why: text }).exactOptional(),
   /** How far it was when the page last asked the agents to go on: `reachOf`. */
   nudged: count.exactOptional(),
+  owed: owed.exactOptional(),
 })
 export type About = z.output<typeof about>
 
@@ -222,9 +235,11 @@ const question = z.object({
 export type Question = z.output<typeof question> & {
   readonly number: number
   readonly chat: string | undefined
+  readonly revision: number
 }
 
-const answer = z.strictObject({ text, at: instant })
+/** `asked` is the revision of the question it answers: one written anew is asked anew. */
+const answer = z.strictObject({ text, at: instant, asked: count })
 
 const document = z.object({
   parts: z.array(z.object({ title: text, text })).min(1),
@@ -268,6 +283,8 @@ export interface Entry {
   readonly plan: Plan | undefined
   readonly runs: ReadonlyMap<number, WrittenRun>
   readonly agents: ReadonlyMap<string, WrittenAgent>
+  /** The chats its records were written from. */
+  readonly writers: readonly string[]
   readonly pieces: readonly Piece[]
   readonly notes: readonly Note[]
   readonly said: readonly Said[]
@@ -291,6 +308,17 @@ export function reachOf(entry: Entry): number {
 /** The limits a person set. */
 export function limitsOf(made: About): Limits {
   return made.limits ?? (made.runs === undefined ? {} : { runs: made.runs })
+}
+
+/** `about` in what `record.read` answers, when it can be read. */
+export function aboutRead(record: unknown): About | undefined {
+  const held = z.object({ json: z.string() }).safeParse(record)
+  if (!held.success) return undefined
+  try {
+    return about.safeParse(JSON.parse(held.data.json)).data
+  } catch {
+    return undefined
+  }
 }
 
 function wrong(error: z.ZodError): string {
@@ -373,6 +401,7 @@ const nothing = {
   plan: undefined,
   runs: new Map(),
   agents: new Map(),
+  writers: [],
   pieces: [],
   notes: [],
   said: [],
@@ -393,6 +422,9 @@ function entryOf(name: string, held: readonly HeldRecord[]): Entry | undefined {
       each.chat === undefined ? newest : Math.max(newest, each.revision),
     0,
   )
+  const writers = [
+    ...new Set(held.flatMap((each) => (each.chat === undefined ? [] : [each.chat]))),
+  ]
   const made = about.safeParse(card.value)
   if (!made.success || card.chat !== undefined)
     return {
@@ -402,10 +434,11 @@ function entryOf(name: string, held: readonly HeldRecord[]): Entry | undefined {
         title: `Experiment ${name}`,
         goal: "What this experiment was made with can't be read any more.",
         createdAt: 0,
-        chat: "",
+        chat: z.object({ chat: text }).safeParse(card.value).data?.chat ?? "",
         requests: { send: "", execution: "" },
         started: true,
       },
+      writers,
       aboutRevision: card.revision,
       broken: true,
       started: true,
@@ -476,6 +509,15 @@ function entryOf(name: string, held: readonly HeldRecord[]): Entry | undefined {
     problems,
   )
   const page = only("document")
+  const questions = byNumber("questions", question).map(
+    ({ at, record, value: found }) => ({
+      ...found,
+      number: at,
+      chat: record.chat,
+      revision: record.revision,
+    }),
+  )
+  const asked = new Map(questions.map((each) => [each.number, each.revision]))
   return {
     id: name,
     about: made.data,
@@ -484,14 +526,10 @@ function entryOf(name: string, held: readonly HeldRecord[]): Entry | undefined {
     started: made.data.started || written > 0,
     written,
     keys,
-    questions: byNumber("questions", question).map(({ at, record, value: found }) => ({
-      ...found,
-      number: at,
-      chat: record.chat,
-    })),
+    questions,
     answers: new Map(
       byNumber("answers", answer)
-        .filter(fromPage)
+        .filter((each) => fromPage(each) && asked.get(each.at) === each.value.asked)
         .map((each) => [each.at, each.value.text]),
     ),
     document: read(page, document),
@@ -499,6 +537,7 @@ function entryOf(name: string, held: readonly HeldRecord[]): Entry | undefined {
     plan: read(only("plan"), plan),
     runs,
     agents,
+    writers,
     pieces: byId("pieces", piece).map(({ own, value: found }) => ({ ...found, id: own })),
     notes: byNumber("notes", note).map((each) => each.value),
     said: byNumber("said", said)

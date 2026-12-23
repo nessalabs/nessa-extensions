@@ -331,10 +331,15 @@ describe("the plugin's store", () => {
 /** An approved experiment with a chat of its own for one helper. */
 async function underway(
   limits: Limits,
-  chats: () => readonly { readonly conversationId: string; readonly running: boolean }[],
+  chats: () => readonly {
+    readonly conversationId: string
+    readonly running: boolean
+    readonly createdAtMs?: number
+  }[],
 ) {
   const clock = { now: 1_000_000 }
-  const fake = nessa()
+  const refused = new Map<string, string>()
+  const fake = nessa((method) => refused.get(method))
   const { conversation } = fake.host.client
   const host: Nessa = {
     ...fake.host,
@@ -393,7 +398,9 @@ async function underway(
   await say("plan", { ...examples.plan, baseline: examples.baseline })
   await say("document", examples.document)
   await pass(1)
-  return { store, now, say, pass, sent, stopped, clock }
+  const refuse = (method: string, code: string | undefined) =>
+    void (code === undefined ? refused.delete(method) : refused.set(method, code))
+  return { store, now, say, pass, sent, stopped, refuse }
 }
 
 describe("an experiment from its goal to its end", () => {
@@ -421,13 +428,97 @@ describe("an experiment from its goal to its end", () => {
     expect(store.shown().chats?.get(now().about.chat)?.running).toBe(true)
   })
 
-  it("sends a step once, however often it is asked for", async () => {
+  it("takes a step once, however often it is asked for", async () => {
     const { store, now, sent } = await underway({ runs: 3 }, () => [])
     const before = now()
     await store.approve(before)
+    const told = sent().length
     await expect(store.approve(before)).rejects.toBeInstanceOf(Failed)
-    const [first, again] = sent().slice(-2)
-    expect(again?.params.executionId).toBe(first?.params.executionId)
+    expect(sent()).toHaveLength(told)
+  })
+
+  it("keeps a step whose message could not be sent, and sends it once later", async () => {
+    const { store, now, sent, pass, refuse } = await underway({ minutes: 3 }, () => [])
+    refuse("conversation.send", "unavailable")
+    await store.approve(now())
+    expect(now().about.step).toBeUndefined()
+    expect(store.shown().stuck.get(now().id)).toContain("have not been told")
+    await pass(10)
+    expect(now().about.ended).toBeUndefined()
+    refuse("conversation.send", undefined)
+    await pass(1)
+    expect(now().about.owed).toBeUndefined()
+    expect(store.shown().stuck.size).toBe(0)
+    const ids = sent()
+      .filter((each) => String(each.params.text).includes("approved the plan"))
+      .map((each) => each.params.requestId)
+    expect(new Set(ids).size).toBe(1)
+    // The time starts when the agents hear of it.
+    expect(now().about.clock).toEqual({ spent: 0, since: 1_720_000 })
+  })
+
+  it("sends nothing when a step can't be saved", async () => {
+    const { store, now, sent, refuse } = await underway({}, () => [])
+    const told = sent().length
+    refuse("record.write", "unavailable")
+    await expect(store.approve(now())).rejects.toBeInstanceOf(Failed)
+    expect(sent()).toHaveLength(told)
+    refuse("record.write", undefined)
+    await store.approve(now())
+    await store.pause(now())
+    refuse("record.write", "unavailable")
+    await expect(store.resume(now())).rejects.toBeInstanceOf(Failed)
+    expect(sent()).toHaveLength(told + 1)
+  })
+
+  it("owes nothing to a chat that was deleted, so the next message goes out", async () => {
+    const { store, now, refuse } = await underway({}, () => [])
+    refuse("conversation.send", "conversation_not_found")
+    await expect(store.tell(now(), "helper", "Hello")).rejects.toThrow(/deleted/)
+    refuse("conversation.send", undefined)
+    expect(now().about.owed).toBeUndefined()
+    await store.approve(now())
+  })
+
+  it("stops again what a message woke after another window paused it", async () => {
+    const { store, now, pass, stopped, refuse, say } = await underway({}, () => [])
+    await store.approve(now())
+    refuse("conversation.send", "unavailable")
+    await store.suggest(now(), "Try less")
+    refuse("conversation.send", undefined)
+    const { owed: _owed, ...about } = now().about
+    const paused = { ...about, clock: { spent: 0 } }
+    const deliver = pass(1)
+    await say("about", paused)
+    await deliver
+    await pass(1)
+    expect(stopped().length).toBeGreaterThan(0)
+  })
+
+  it("tells the lead of new limits while it works, and only then", async () => {
+    const { store, now, sent } = await underway({ runs: 3 }, () => [])
+    await store.approve(now())
+    await store.limit(now(), { runs: 9 })
+    expect(sent().at(-1)?.params.text).toContain("9 runs are done")
+    await store.pause(now())
+    const told = sent().length
+    await store.limit(now(), { runs: 12 })
+    expect(sent()).toHaveLength(told)
+    expect(now().about.limits).toEqual({ runs: 12 })
+  })
+
+  it("asks a question that was written anew again", async () => {
+    const { store, now, say, pass } = await underway({}, () => [])
+    await say("questions/1", examples.question)
+    await pass(1)
+    await store.answer(
+      now(),
+      now().questions.map((question) => ({ question, text: "Both" })),
+    )
+    expect(now().answers.size).toBe(1)
+    await say("questions/1", { text: "Both of which?" })
+    await pass(1)
+    expect(now().answers.size).toBe(0)
   })
 
   it("answers together, in the chat that asked", async () => {
@@ -462,6 +553,47 @@ describe("an experiment from its goal to its end", () => {
       "helper next",
       "helper now",
     ])
+  })
+
+  it("holds a limit when Nessa can't say who is at work, and says when a stop failed", async () => {
+    const { store, now, say, pass, refuse } = await underway({ runs: 1 }, () => [])
+    await store.approve(now())
+    await say("runs/1", examples.run)
+    refuse("conversation.read", "unavailable")
+    await pass(1)
+    expect(now().about.ended).toBeUndefined()
+    expect(store.shown().stuck.get(now().id)).toContain("should have stopped")
+    refuse("conversation.read", undefined)
+    // The list is asked for what is at work, and, when stopping, for strays.
+    refuse("conversation.list", "unavailable")
+    await pass(1)
+    expect(store.shown().trouble).toBeDefined()
+    refuse("conversation.list", undefined)
+    await pass(1)
+    expect(now().about.ended?.why).toMatch(/1 run/)
+    expect(store.shown().stuck.size).toBe(0)
+  })
+
+  it("stops a helper that has written nothing yet", async () => {
+    const { store, now, stopped } = await underway({}, () => [
+      { conversationId: "silent", running: true, createdAtMs: 1_000_000 },
+      { conversationId: "resting", running: false, createdAtMs: 1_000_000 },
+    ])
+    await store.approve(now())
+    await store.pause(now())
+    expect(stopped()).toContain("silent now")
+    expect(stopped()).not.toContain("resting now")
+  })
+
+  it("stops its agents when an agent wrote over it and it is deleted", async () => {
+    const { store, now, say, pass, stopped } = await underway({}, () => [])
+    await store.approve(now())
+    const { chat } = now().about
+    await say("about", { chat })
+    await pass(1)
+    expect(now().broken).toBe(true)
+    await store.remove(now())
+    expect(stopped()).toContain(`${chat} now`)
   })
 
   it("counts no time while it is paused", async () => {

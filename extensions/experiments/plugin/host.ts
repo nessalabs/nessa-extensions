@@ -67,10 +67,13 @@ const said: Readonly<Record<string, string>> = {
   app_session_closed: "Nessa closed the connection. Try again.",
   unavailable: "Nessa isn't ready. Try again.",
   too_many_requests: "Nessa is busy. Try again.",
+  not_found: "The agent's chat was deleted.",
+  conversation_not_found: "The agent's chat was deleted.",
   app_records_full: "There is no room for more. Delete an experiment you no longer need.",
   app_record_conflict: "This was changed in another window. Go back and open it again.",
   app_limit_reached: "Too many experiments are running. Try again when one ends.",
-  agent_not_configured: "That agent isn't set up in Nessa. Choose another in Settings.",
+  agent_not_configured:
+    "That agent isn't set up in Nessa. Set it up there, or make a new experiment with another.",
 }
 
 /** A refusal in words a person can act on. */

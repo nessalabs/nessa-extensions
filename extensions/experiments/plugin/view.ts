@@ -446,7 +446,7 @@ function stateOf(entry: Entry, chats: Chats | undefined): State {
     : "still"
 }
 
-/** The chats of an experiment: the main agent's, then its helpers'. */
+/** The chats of an experiment: the main agent's, then those its helpers name or write from. */
 export function chatsOf(entry: Entry): readonly string[] {
   return [
     ...new Set([
@@ -454,8 +454,9 @@ export function chatsOf(entry: Entry): readonly string[] {
       ...[...entry.agents.values()].flatMap((each) =>
         each.chat === undefined ? [] : [each.chat],
       ),
+      ...entry.writers,
     ]),
-  ]
+  ].filter((chat) => chat !== "")
 }
 
 function stopsOf(

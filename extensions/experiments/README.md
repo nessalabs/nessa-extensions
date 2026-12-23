@@ -239,8 +239,12 @@ changed or measured before the plan is approved.
 - **Limits**: the goal, money, time, a number of runs, or none. The page stops
   every chat when one is used up. It can only do so while it is open in some
   window; the lead is told the limits too. Money is what the agents report.
-- **Nothing is sent twice.** A step's message has ids of its own for good, so
-  asking again after a lost answer is safe.
+- **A step is kept, then told.** `about` holds what an agent is still to be told,
+  under ids of its own, until Nessa has taken it. A step that can't be saved
+  tells nobody; one that is saved is told later when it can't be told now, and
+  heard once.
+- **Stopping** reaches the lead, the chats its helpers name or write from, and,
+  while no other experiment is under way, any other chat at work in the project.
 - **Deleting** stops the agents and removes the records. The chats stay in the
   plugin's project.
 

@@ -213,6 +213,10 @@ export const suggesting = (text: string) =>
 export const continuing = (limits: Limits) =>
   `Go on with the experiment, from what the records say. A run still written as "running" was cut off: write it as "stopped", or measure it again. ${stopping(limits)}`
 
+/** Tells the lead of limits the person changed while it works. */
+export const relimited = (limits: Limits) =>
+  `The person changed when the experiment stops. This replaces what you were told before. ${stopping(limits)}`
+
 /** Asks agents that came to rest to go on, since nothing says it is over. */
 export const nudging = (id: string, limits: Limits) =>
   `Your turn ended and the experiment is not over. Go on with the next runs. If nothing is left to try, write ${root}${id}/finish and say why. ${stopping(limits)}`

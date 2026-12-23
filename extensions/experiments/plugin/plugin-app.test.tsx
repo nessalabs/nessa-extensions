@@ -33,6 +33,7 @@ function storeOf(parts: Readonly<Record<string, unknown>>, trouble?: string) {
     ),
     chats: new Map([["chat-1", { running: true, waiting: false }]]),
     trouble,
+    stuck: new Map<string, string>(),
   }
   const nothing = async () => undefined
   return {

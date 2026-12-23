@@ -74,7 +74,7 @@ describe("an experiment read from its records", () => {
       "questions/2": { text: "Which phone?" },
     }
     expect(unanswered(only(parts)).map((each) => each.number)).toEqual([1, 2])
-    const answered = only({ ...parts, "answers/1": { text: "Both", at: 1 } })
+    const answered = only({ ...parts, "answers/1": { text: "Both", at: 1, asked: 2 } })
     expect(unanswered(answered).map((each) => each.number)).toEqual([2])
   })
 
