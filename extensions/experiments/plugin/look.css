@@ -3350,3 +3350,36 @@ svg.chat {
 .head:has(> div > h1:only-child) {
   align-items: center;
 }
+
+/* A card without a number yet */
+.sign {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin-left: -5px;
+  align-self: end;
+  color: var(--ink2);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sign.calls {
+  color: var(--call);
+}
+.sign .shape {
+  fill: currentColor;
+  stroke: none;
+  opacity: 0.32;
+}
+.instead {
+  display: flex;
+  align-items: center;
+  align-self: end;
+  gap: 12px;
+}
+.instead .ask1 {
+  align-self: center;
+  -webkit-line-clamp: 2;
+}

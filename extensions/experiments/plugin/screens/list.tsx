@@ -28,7 +28,7 @@ import {
 } from "../view.ts"
 import { Art } from "./art.tsx"
 import { Spark } from "./charts.tsx"
-import { Choose, Faces, Icon } from "./parts.tsx"
+import { Choose, Faces, Icon, Sign, type SignName } from "./parts.tsx"
 
 /** Where it stands, for its card. */
 export function standing(experiment: Experiment): string {
@@ -59,18 +59,24 @@ export function standing(experiment: Experiment): string {
 /** The same in the words of its card, marked when it is the person's turn. */
 function Standing({ experiment }: { readonly experiment: Experiment }) {
   if (!needsYou(experiment)) return <span className="sub">{standing(experiment)}</span>
-  const icon =
-    experiment.questions.length > 0
-      ? "ask"
-      : experiment.state === "review"
-        ? "document"
-        : "play"
   return (
     <span className="need">
-      <Icon name={icon} />
+      <Icon name={waitsWith(experiment)} />
       {standing(experiment)}
     </span>
   )
+}
+
+/** What the person has to do in it, as an icon. */
+function waitsWith({ state, questions }: Experiment) {
+  if (questions.length > 0) return "ask"
+  return state === "review" ? "document" : state === "setup" ? "sliders" : "play"
+}
+
+/** What a card without a number shows in its place: what it waits for, or what goes on. */
+function signOf(experiment: Experiment): SignName {
+  if (needsYou(experiment)) return waitsWith(experiment)
+  return experiment.state === "setup" ? "pencil" : "flask"
 }
 
 const spent = ({ money, minutes }: Experiment) =>
@@ -89,6 +95,7 @@ function Card({ experiment, onOpen }: Each) {
   const { entry, state, metric, score, runs, members, questions } = experiment
   const [asked] = questions
   const active = state === "running" || state === "setup"
+  const bare = score === undefined || metric === undefined
   return (
     <button
       type="button"
@@ -98,17 +105,18 @@ function Card({ experiment, onOpen }: Each) {
       <Art id={entry.id} progress={nearness(experiment)} />
       <span className="sheet">
         <span className="t">{entry.about.title}</span>
-        {asked !== undefined ? (
-          <span className="ask1">
-            {asked.by ?? "The lead"} asks: {asked.text}
-          </span>
-        ) : score === undefined || metric === undefined ? (
-          <span className="ask1 sub">
-            {state === "review"
-              ? "Read the plan, then approve it to start."
-              : state === "unstarted"
-                ? "Its agent has not been told yet."
-                : entry.about.goal}
+        {asked !== undefined || bare ? (
+          <span className="instead">
+            <Sign name={signOf(experiment)} calls={needsYou(experiment)} />
+            <span className={asked === undefined ? "ask1 sub" : "ask1"}>
+              {asked !== undefined
+                ? `${asked.by ?? "The lead"} asks: ${asked.text}`
+                : state === "review"
+                  ? "Read the plan, then approve it to start."
+                  : state === "unstarted"
+                    ? "Its agent has not been told yet."
+                    : entry.about.goal}
+            </span>
           </span>
         ) : (
           <span className="stat1">
@@ -123,7 +131,13 @@ function Card({ experiment, onOpen }: Each) {
         )}
         <span className="tail">
           <Faces members={members} size={24} />
-          <Standing experiment={experiment} />
+          {asked !== undefined || bare ? (
+            <span className={needsYou(experiment) ? "need" : "sub"}>
+              {standing(experiment)}
+            </span>
+          ) : (
+            <Standing experiment={experiment} />
+          )}
           <span className="sub end1 num">{spent(experiment)}</span>
         </span>
       </span>
@@ -138,7 +152,8 @@ const moved = (experiment: Experiment, now: number) =>
 function outcome(experiment: Experiment): string {
   if (experiment.state === "broken") return "Can't be shown"
   if (experiment.reached) return "Goal reached"
-  return experiment.kept.length === 0 ? "Nothing helped" : "Ended"
+  const { settled, kept } = experiment
+  return settled.length > 0 && kept.length === 0 ? "Nothing helped" : "Ended"
 }
 
 /** A finished one: what came of it, lit by how close it got. */
@@ -154,7 +169,9 @@ function DoneCard({ experiment, now, onOpen }: Each) {
       </span>
       <span className="sheet">
         <span className="t">{entry.about.title}</span>
-        {metric === undefined || score === undefined ? null : (
+        {metric === undefined || score === undefined ? (
+          <Sign name="flask" calls={false} />
+        ) : (
           <span className="big">{written(metric, score)}</span>
         )}
         <span className="tail">
