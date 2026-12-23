@@ -167,8 +167,10 @@ export const listOf = (words: readonly string[], last = "and") =>
 
 /** The time it has worked, in minutes: paused time is not counted. */
 export function minutesOf(entry: Entry, now: number): number {
-  const { clock, createdAt, started } = entry.about
-  if (clock === undefined) return started ? Math.max(0, now - createdAt) / minute : 0
+  const { clock, createdAt, started, step } = entry.about
+  // Making the plan is not counted: the limits are for the work.
+  if (clock === undefined)
+    return started && step === undefined ? Math.max(0, now - createdAt) / minute : 0
   const since = clock.since === undefined ? 0 : Math.max(0, now - clock.since)
   return (clock.spent + since) / minute
 }

@@ -158,13 +158,13 @@ function fitting(width: number, guarded: boolean): readonly ColumnId[] {
 }
 
 const widths: Readonly<Partial<Record<ColumnId, number>>> = {
-  n: 64,
-  score: 118,
-  change: 118,
-  verdict: 138,
-  agent: 108,
-  guard: 104,
-  took: 104,
+  n: 70,
+  score: 92,
+  change: 112,
+  verdict: 140,
+  agent: 92,
+  guard: 84,
+  took: 88,
 }
 
 export function RunsTable({
@@ -180,7 +180,8 @@ export function RunsTable({
   readonly onState: (state: TableState) => void
   readonly go: Go
 }) {
-  const [ref, width] = useWidth()
+  const [ref, room] = useWidth()
+  const width = room || 1_000
   const top = useRef<HTMLDivElement>(null)
   const { runs, approaches } = experiment
   const all = columnsOf(experiment, now)
@@ -280,230 +281,228 @@ export function RunsTable({
           />
         </label>
       </div>
-      {width === 0 ? null : (
-        <div className="sheet-table">
-          <table>
-            <colgroup>
-              {slim ? null : <col style={{ width: 44 }} />}
-              {shown.map((id) => (
-                <col
-                  key={id}
-                  style={{
-                    width: slim ? { verdict: 34, score: 92 }[id as string] : widths[id],
-                  }}
-                />
-              ))}
-              <col style={{ width: 40 }} />
-            </colgroup>
-            <thead>
-              <tr>
-                {slim ? null : (
-                  <th>
-                    <span className="sr">Compare</span>
-                  </th>
-                )}
-                {shown.map((id) => {
-                  const column = all[id]
-                  const on = state.sort === id
-                  return (
-                    <th
-                      key={id}
-                      className={column.right === true ? "r" : ""}
-                      aria-sort={on ? (state.up ? "ascending" : "descending") : "none"}
-                    >
-                      <button
-                        type="button"
-                        title={column.name}
-                        data-on={on ? "" : undefined}
-                        data-up={on && state.up ? "" : undefined}
-                        onClick={() =>
-                          set({
-                            sort: id,
-                            up: on ? !state.up : id === "title" || id === "agent",
-                          })
-                        }
-                      >
-                        <span className={slim && id === "verdict" ? "sr" : "clip"}>
-                          {id === "score" && column.name.length > 12
-                            ? "Score"
-                            : column.name}
-                        </span>
-                        <Icon name="down" />
-                      </button>
-                    </th>
-                  )
-                })}
+      <div className="sheet-table">
+        <table>
+          <colgroup>
+            {slim ? null : <col style={{ width: 44 }} />}
+            {shown.map((id) => (
+              <col
+                key={id}
+                style={{
+                  width: slim ? { verdict: 34, score: 92 }[id as string] : widths[id],
+                }}
+              />
+            ))}
+            <col style={{ width: 40 }} />
+          </colgroup>
+          <thead>
+            <tr>
+              {slim ? null : (
                 <th>
-                  <span className="sr">Details</span>
+                  <span className="sr">Compare</span>
                 </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((run) => {
-                const open = state.open === run.n
-                const picked = state.picked.includes(run.n)
+              )}
+              {shown.map((id) => {
+                const column = all[id]
+                const on = state.sort === id
                 return (
-                  <Fragment key={run.n}>
-                    <tr
-                      className={picked ? "picked" : ""}
-                      onClick={(event) => {
-                        if (
-                          (event.target as Element).closest("[data-stop]") !== null ||
-                          document.getSelection()?.toString()
-                        )
-                          return
-                        set({ open: open ? undefined : run.n })
-                      }}
+                  <th
+                    key={id}
+                    className={column.right === true ? "r" : ""}
+                    aria-sort={on ? (state.up ? "ascending" : "descending") : "none"}
+                  >
+                    <button
+                      type="button"
+                      title={column.name}
+                      data-on={on ? "" : undefined}
+                      data-up={on && state.up ? "" : undefined}
+                      onClick={() =>
+                        set({
+                          sort: id,
+                          up: on ? !state.up : id === "title" || id === "agent",
+                        })
+                      }
                     >
-                      {slim ? null : (
-                        <td data-stop="">
-                          {run.open ? null : (
-                            <input
-                              type="checkbox"
-                              checked={picked}
-                              aria-label={`Compare run ${run.n}`}
-                              onChange={() => pick(run.n)}
-                            />
-                          )}
-                        </td>
-                      )}
-                      {shown.map((id) => (
-                        <td
-                          key={id}
-                          className={
-                            all[id].right === true ? "r num" : id === "n" ? "num" : ""
-                          }
-                        >
-                          {all[id].cell(run)}
-                        </td>
-                      ))}
-                      <td>
-                        <button
-                          type="button"
-                          className={open ? "unfold open" : "unfold"}
-                          data-stop=""
-                          aria-expanded={open}
-                          aria-label={`${open ? "Close" : "Show"} run ${run.n}`}
-                          onClick={() => set({ open: open ? undefined : run.n })}
-                        >
-                          <Icon name="next" />
-                        </button>
-                      </td>
-                    </tr>
-                    {open ? (
-                      <tr className="details">
-                        <td colSpan={span}>
-                          <div className="opened">
-                            <p>{whyOf(run)}</p>
-                            <Progress run={run} />
-                            <dl>
-                              {(Object.keys(all) as ColumnId[])
-                                .filter(
-                                  (id) =>
-                                    !shown.includes(id) &&
-                                    (id !== "guard" || experiment.guards.length > 0),
-                                )
-                                .map((id) => [id, all[id].cell(run)] as const)
-                                .filter(([, cell]) => cell !== "")
-                                .map(([id, cell]) => (
-                                  <div key={id}>
-                                    <dt>{all[id].name}</dt>
-                                    <dd>{cell}</dd>
-                                  </div>
-                                ))}
-                              {run.approach === undefined ? null : (
-                                <div>
-                                  <dt>Approach</dt>
-                                  <dd className="by">
-                                    <Dot hue={run.approach.hue} />
-                                    {run.approach.name}
-                                  </dd>
-                                </div>
-                              )}
-                              {run.money === undefined ? null : (
-                                <div>
-                                  <dt>Cost</dt>
-                                  <dd>{dollars(run.money)}</dd>
-                                </div>
-                              )}
-                            </dl>
-                            <div className="end">
-                              <button
-                                type="button"
-                                className="btn"
-                                onClick={() => go({ at: "run", run: run.n })}
-                              >
-                                Open run {run.n}
-                              </button>
-                              {run.open ? null : (
-                                <button
-                                  type="button"
-                                  className="quiet"
-                                  onClick={() => pick(run.n)}
-                                >
-                                  {picked ? "Picked to compare" : "Pick to compare"}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    ) : null}
-                  </Fragment>
+                      <span className={slim && id === "verdict" ? "sr" : "clip"}>
+                        {id === "score" && column.name.length > 12
+                          ? "Score"
+                          : column.name}
+                      </span>
+                      <Icon name="down" />
+                    </button>
+                  </th>
                 )
               })}
-              {rows.length > 0 ? null : (
-                <tr className="details">
-                  <td colSpan={span}>
-                    <p className="none">
-                      No runs match.{" "}
+              <th>
+                <span className="sr">Details</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((run) => {
+              const open = state.open === run.n
+              const picked = state.picked.includes(run.n)
+              return (
+                <Fragment key={run.n}>
+                  <tr
+                    className={picked ? "picked" : ""}
+                    onClick={(event) => {
+                      if (
+                        (event.target as Element).closest("[data-stop]") !== null ||
+                        document.getSelection()?.toString()
+                      )
+                        return
+                      set({ open: open ? undefined : run.n })
+                    }}
+                  >
+                    {slim ? null : (
+                      <td data-stop="">
+                        {run.open ? null : (
+                          <input
+                            type="checkbox"
+                            checked={picked}
+                            aria-label={`Compare run ${run.n}`}
+                            onChange={() => pick(run.n)}
+                          />
+                        )}
+                      </td>
+                    )}
+                    {shown.map((id) => (
+                      <td
+                        key={id}
+                        className={
+                          all[id].right === true ? "r num" : id === "n" ? "num" : ""
+                        }
+                      >
+                        {all[id].cell(run)}
+                      </td>
+                    ))}
+                    <td>
                       <button
                         type="button"
-                        className="link"
-                        onClick={() => set({ show: "all", area: "", find: "", page: 0 })}
+                        className={open ? "unfold open" : "unfold"}
+                        data-stop=""
+                        aria-expanded={open}
+                        aria-label={`${open ? "Close" : "Show"} run ${run.n}`}
+                        onClick={() => set({ open: open ? undefined : run.n })}
                       >
-                        Show all
+                        <Icon name="next" />
                       </button>
-                    </p>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-          {pages < 2 ? null : (
-            <div className="pages">
-              <span className="sub num">
-                {page * pageSize + 1} to {Math.min(list.length, (page + 1) * pageSize)} of{" "}
-                {list.length}
-              </span>
-              <button
-                type="button"
-                className="quiet"
-                aria-label="Earlier page"
-                disabled={page === 0}
-                onClick={() => {
-                  set({ page: page - 1 })
-                  top.current?.scrollIntoView({ block: "start" })
-                }}
-              >
-                <Icon name="back" />
-              </button>
-              <button
-                type="button"
-                className="quiet"
-                aria-label="Next page"
-                disabled={page === pages - 1}
-                onClick={() => {
-                  set({ page: page + 1 })
-                  top.current?.scrollIntoView({ block: "start" })
-                }}
-              >
-                <Icon name="next" />
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+                    </td>
+                  </tr>
+                  {open ? (
+                    <tr className="details">
+                      <td colSpan={span}>
+                        <div className="opened">
+                          <p>{whyOf(run)}</p>
+                          <Progress run={run} />
+                          <dl>
+                            {(Object.keys(all) as ColumnId[])
+                              .filter(
+                                (id) =>
+                                  !shown.includes(id) &&
+                                  (id !== "guard" || experiment.guards.length > 0),
+                              )
+                              .map((id) => [id, all[id].cell(run)] as const)
+                              .filter(([, cell]) => cell !== "")
+                              .map(([id, cell]) => (
+                                <div key={id}>
+                                  <dt>{all[id].name}</dt>
+                                  <dd>{cell}</dd>
+                                </div>
+                              ))}
+                            {run.approach === undefined ? null : (
+                              <div>
+                                <dt>Approach</dt>
+                                <dd className="by">
+                                  <Dot hue={run.approach.hue} />
+                                  {run.approach.name}
+                                </dd>
+                              </div>
+                            )}
+                            {run.money === undefined ? null : (
+                              <div>
+                                <dt>Spent</dt>
+                                <dd>{dollars(run.money)}</dd>
+                              </div>
+                            )}
+                          </dl>
+                          <div className="end">
+                            <button
+                              type="button"
+                              className="btn"
+                              onClick={() => go({ at: "run", run: run.n })}
+                            >
+                              Open run {run.n}
+                            </button>
+                            {run.open ? null : (
+                              <button
+                                type="button"
+                                className="quiet"
+                                onClick={() => pick(run.n)}
+                              >
+                                {picked ? "Picked to compare" : "Pick to compare"}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
+              )
+            })}
+            {rows.length > 0 ? null : (
+              <tr className="details">
+                <td colSpan={span}>
+                  <p className="none">
+                    No runs match.{" "}
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => set({ show: "all", area: "", find: "", page: 0 })}
+                    >
+                      Show all
+                    </button>
+                  </p>
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        {pages < 2 ? null : (
+          <div className="pages">
+            <span className="sub num">
+              {page * pageSize + 1} to {Math.min(list.length, (page + 1) * pageSize)} of{" "}
+              {list.length}
+            </span>
+            <button
+              type="button"
+              className="quiet"
+              aria-label="Earlier page"
+              disabled={page === 0}
+              onClick={() => {
+                set({ page: page - 1 })
+                top.current?.scrollIntoView({ block: "start" })
+              }}
+            >
+              <Icon name="back" />
+            </button>
+            <button
+              type="button"
+              className="quiet"
+              aria-label="Next page"
+              disabled={page === pages - 1}
+              onClick={() => {
+                set({ page: page + 1 })
+                top.current?.scrollIntoView({ block: "start" })
+              }}
+            >
+              <Icon name="next" />
+            </button>
+          </div>
+        )}
+      </div>
       {state.picked.length === 0 ? null : (
         <div className="dock" role="region" aria-label="Compare">
           <span>

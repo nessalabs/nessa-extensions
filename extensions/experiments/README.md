@@ -77,17 +77,22 @@ plugin/           Experiments as a Nessa plugin, on Nessa's `nessa/call` and `ne
   manifest.json   what the package asks Nessa for, and the page it has
   records.ts      the page's copy of its records, page by page
   notebook.ts     the records as experiments: shapes, defaults, what is left out
-  brief.ts        what an experiment's agent is told, with the records to write
-  settings.ts     the plugin's settings record
-  standing.ts     where an experiment stands, in words
+  brief.ts        what the agents are told at each step, with the records to write
+  settings.ts     the plugin's settings record, and the agents Nessa can run
+  chats.ts        what Nessa says of the plugin's chats: which are at work
+  view.ts         an experiment as the screens show it: verdicts, limits, who does what
   host.ts         the bridge, and refusals in words
   theme.ts        Nessa's theme and tokens, followed
-  store.ts        reads what changed, and creates, starts and deletes
-  held-reads.ts   the full view's runs, from the copy
-  form.tsx        a form without a form, which the frame's sandbox drops
-  list-page.tsx, new-page.tsx, settings-page.tsx, experiment-page.tsx
-                  the pages: props in
-  plugin-app.tsx  which page is open
+  store.ts        reads what changed, does what a person asks, and keeps the limits
+  screens/        the screens: props in
+    list.tsx, setup.tsx, settings.tsx      every experiment, a new one, the settings
+    experiment.tsx                         one experiment's head, tabs and what opens over them
+    overview.tsx, agents.tsx, runs.tsx, run.tsx   its tabs, one agent, one run, runs compared
+    asks.tsx, limits.tsx                   questions to answer, and when it stops
+    piece.tsx                              an agent's own HTML, in a frame inside this one
+    charts.tsx, art.tsx, parts.tsx, place.ts      what the screens are made of
+  look.css        how all of it looks, in Nessa's own colours
+  plugin-app.tsx  which screen is open
   main.tsx, index.html  the document the build inlines into one file
 vite.config.ts    the build: dist/main.js the bin, dist/app the app, dist/plugin the plugin
 ```
@@ -204,39 +209,40 @@ built into `dist/main.js`). Its tools, all read-only:
 ## The Nessa plugin
 
 The MCP App shows one experiment inside a chat, in any host. The plugin is
-Experiments with a place of its own in Nessa: every experiment in a list, a
-form that starts one, the same full view, and settings. Both draw
-`surface.tsx`, and only where the runs come from differs (`run-reads.ts`).
+Experiments with a place of its own in Nessa: every experiment in a list, the
+steps that make one, and everything about it while it runs. They share the
+record shapes in `model/`, not the screens.
 
 It is a page and nothing else. Nessa keeps its data and runs its agents:
 
 ```
-page ──record.write about──▶ Nessa's records ◀──write_record── the experiment's agent
-  │                               │
-  │◀──────record.list, after──────┘
-  └──conversation.create, send──▶ a chat in the plugin's own project
+page ──record.write about──▶ Nessa's records ◀──write_record── the agents
+  │                               │                                ▲
+  │◀──────record.list, after──────┘                       create_thread
+  └──conversation.create, send, stop──▶ the lead's chat ───────────┘
 ```
 
-One experiment is one chat with a main agent, which may use subagents. The
-first message (`brief.ts`) gives it the goal, how to work and the records to
-write. Each run, note and agent is a record of its own, so agents add to an
-experiment without rewriting one another's work.
+A person gives a goal, picks helpers, says when it stops, and approves a plan.
+The lead reads the goal at once and may ask questions at every step. Nothing is
+changed or measured before the plan is approved.
 
-- **The agent writes small shapes.** `notebook.ts` fills in ids, the verdicts,
-  a single split, and an area's hue and glyph, and `validateExperiment` still
-  decides what an experiment is.
-- **One bad record hides itself.** It is left out, with what was built on it,
-  and named on the page with a way to ask the agent for it again. A run that
-  names an agent or area not written yet is shown without it.
-- **What is best is the agent's verdict.** The best runs are the kept ones in
-  the order they settled; the plugin works nothing out from scores.
-- **Nothing is made twice.** An experiment's record is written first, with the
-  ids its chat and message use, so starting again after a failure is safe.
-- **Deleting** removes the records. The chat stays in the plugin's project,
-  and an agent still working there has to be stopped there.
-- **Needs** a Nessa with plugin records
-  ([nessa-agent#2472](https://github.com/nessalabs/nessa-agent/issues/2472)).
-  Files are not opened from the plugin: it says to open the chat.
+- **One lead, and helpers it starts.** Every chat is in the plugin's own project,
+  so the page can say who is at work, tell one of them something, and stop them.
+- **Agents write small shapes**, one record for each run, note, question and
+  agent, so none rewrites another's work. One bad record hides only itself, and
+  the page can ask the lead for it again.
+- **What is kept is the lead's verdict.** Whether a difference is more than luck
+  is worked out in `view.ts`, by one rule, from the noise the plan names.
+- **Before and after is the agent's own HTML.** Each run keeps what it saw, and
+  one piece draws any of them. It runs in a frame with no network, no records
+  and no way to this page.
+- **Limits**: the goal, money, time, a number of runs, or none. The page stops
+  every chat when one is used up. It can only do so while it is open in some
+  window; the lead is told the limits too. Money is what the agents report.
+- **Nothing is sent twice.** A step's message has ids of its own for good, so
+  asking again after a lost answer is safe.
+- **Deleting** stops the agents and removes the records. The chats stay in the
+  plugin's project.
 
 `pnpm build` writes the whole package to `dist/plugin`: `index.html`, and a
 `manifest.json` naming its size and digest. Nessa ships a copy of that folder;
@@ -347,8 +353,8 @@ node extensions/experiments/verification/plugin.mjs --browser chromium
 ```
 
 It opens the built plugin page in a frame sandboxed as Nessa's is and drives it
-through Nessa's messages: settings, making an experiment, opening its chat, records
-arriving, one repaired, and deleting it. Its host answers from memory, so it does not establish
+through Nessa's messages: settings, an experiment from its goal to a kept run, a question
+answered, the plan approved, a record repaired, stopping, and deleting it. Its host answers from memory, so it does not establish
 what Nessa allows; nessa-agent's `app-frame-records` and `app-frame-open-chat` stories do that part.
 
 The large-input verifier runs after `pnpm build`:

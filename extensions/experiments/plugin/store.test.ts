@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 
 import { Refusal, type Host } from "./host.ts"
-import { entries, root } from "./notebook.ts"
+import { examples } from "./brief.ts"
+import { entries, root, type Limits } from "./notebook.ts"
 import { defaultSettings, settingsOf } from "./settings.ts"
 import { experimentStore, Failed, type Store } from "./store.ts"
 
@@ -70,11 +71,11 @@ function nessa(
   return { host, calls, held }
 }
 
-function opened(host: Host) {
+function opened(host: Host, clock = { now: 1_000_000 }) {
   const later: { ms: number; run: () => void }[] = []
   let ids = 0
   const store = experimentStore(host, {
-    now: () => 1_000_000,
+    now: () => clock.now,
     after: (ms, run) => {
       const one = { ms, run }
       later.push(one)
@@ -87,7 +88,7 @@ function opened(host: Host) {
 
 const quiet = () => new Promise((resolve) => setTimeout(resolve, 0))
 const listed = (store: Store) => entries(store.shown().records ?? new Map())
-const made = { title: "T", goal: "G", runs: 3 }
+const made = { goal: "G" }
 
 describe("the plugin's store", () => {
   it("creates the experiment, its chat and its first message, and shows it", async () => {
@@ -98,7 +99,7 @@ describe("the plugin's store", () => {
     await quiet()
     expect(created.trouble).toBeUndefined()
     expect(
-      calls.map((each) => each.method).filter((each) => each !== "record.list"),
+      calls.map((each) => each.method).filter((each) => !each.endsWith(".list")),
     ).toEqual([
       "record.write",
       "conversation.create",
@@ -134,14 +135,14 @@ describe("the plugin's store", () => {
     expect(sent[0]?.params).toEqual(sent[1]?.params)
   })
 
-  it("starts with the agent chosen since, and takes a first message that had arrived", async () => {
+  it("starts again with the agent it was made for, and takes a first message that had arrived", async () => {
     const { host, calls } = nessa((method, asked) => {
       if (method === "conversation.create" && asked === 1) return "agent_not_configured"
       return method === "conversation.send" ? "submission_conflict" : undefined
     })
     const { store } = opened(host)
     store.watch()
-    await store.create(made, { ...defaultSettings, agent: "kiro" })
+    await store.create({ ...made, agent: "kiro" }, defaultSettings)
     await quiet()
     const [entry] = listed(store)
     if (entry === undefined) throw new Error("the experiment is not listed")
@@ -152,7 +153,7 @@ describe("the plugin's store", () => {
       calls
         .filter((each) => each.method === "conversation.create")
         .map((each) => each.params.agent),
-    ).toEqual(["kiro", "codex"])
+    ).toEqual(["kiro", "kiro"])
   })
 
   it("refuses what is too long before anything is made", async () => {
@@ -214,13 +215,15 @@ describe("the plugin's store", () => {
     await quiet()
     const [entry] = listed(store)
     if (entry === undefined) throw new Error("nothing was made")
-    await store.openChat(entry)
+    await store.openChat(entry.about.chat)
     expect(calls.at(-1)).toEqual({
       method: "open",
       params: { conversationId: entry.about.chat },
     })
     gone = true
-    await expect(store.openChat(entry)).rejects.toThrow(/doesn't list this chat/)
+    await expect(store.openChat(entry.about.chat)).rejects.toThrow(
+      /doesn't list this chat/,
+    )
   })
 
   it("leaves an experiment deleted that was deleted while it started", async () => {
@@ -301,5 +304,167 @@ describe("the plugin's store", () => {
     await quiet()
     expect(listed(store)).toEqual([])
     expect([...held.keys()]).toEqual(["settings"])
+  })
+})
+
+/** An approved experiment with a chat of its own for one helper. */
+async function underway(
+  limits: Limits,
+  chats: () => readonly { readonly conversationId: string; readonly running: boolean }[],
+) {
+  const clock = { now: 1_000_000 }
+  const fake = nessa()
+  const { call } = fake.host
+  const host: Host = {
+    ...fake.host,
+    call: async (method, params) => {
+      const answer = await call(method, params)
+      if (method === "conversation.list") return { conversations: chats() }
+      if (method === "conversation.read")
+        return {
+          messages: [
+            { executionId: "done", status: "completed" },
+            { executionId: "now", status: "running" },
+            { executionId: "next", status: "queued" },
+          ],
+        }
+      return answer
+    },
+  }
+  const { store, later } = opened(host, clock)
+  store.watch()
+  const { id } = await store.create(made, defaultSettings)
+  await quiet()
+  const now = () => {
+    const [entry] = listed(store)
+    if (entry === undefined) throw new Error("the experiment is not listed")
+    return entry
+  }
+  const say = (key: string, value: unknown) =>
+    host.call("record.write", {
+      key: `${root}${id}/${key}`,
+      json: JSON.stringify(value),
+    })
+  /** Lets `minutes` pass, and the page read again. */
+  const pass = async (minutes: number) => {
+    clock.now += minutes * 60_000
+    later.at(-1)?.run()
+    await quiet()
+    await quiet()
+  }
+  const sent = () => fake.calls.filter((each) => each.method === "conversation.send")
+  const stopped = () =>
+    fake.calls
+      .filter((each) => each.method === "conversation.stop")
+      .map(
+        (each) =>
+          `${String(each.params.conversationId)} ${String(each.params.executionId)}`,
+      )
+  await store.choose(now(), [{ name: "Wren" }])
+  await store.plan(now(), limits)
+  await say("plan", { ...examples.plan, baseline: examples.baseline })
+  await say("document", examples.document)
+  await pass(1)
+  return { store, now, say, pass, sent, stopped, clock }
+}
+
+describe("an experiment from its goal to its end", () => {
+  it("goes step by step, and tells the lead at each", async () => {
+    const { store, now, sent } = await underway({ runs: 3 }, () => [])
+    expect(now().about).toMatchObject({ step: "plan", limits: { runs: 3 } })
+    expect(sent().at(-1)?.params.text).toContain("Write the plan now")
+    await store.approve(now())
+    expect(sent().at(-1)?.params.text).toContain("approved the plan")
+    expect(now().about.step).toBeUndefined()
+    expect(now().about.clock).toEqual({ spent: 0, since: 1_060_000 })
+  })
+
+  it("sends a step once, however often it is asked for", async () => {
+    const { store, now, sent } = await underway({ runs: 3 }, () => [])
+    const before = now()
+    await store.approve(before)
+    await expect(store.approve(before)).rejects.toBeInstanceOf(Failed)
+    const [first, again] = sent().slice(-2)
+    expect(again?.params.executionId).toBe(first?.params.executionId)
+  })
+
+  it("answers together, in the chat that asked", async () => {
+    const { store, now, say, pass, sent } = await underway({}, () => [])
+    await say("questions/1", examples.question)
+    await say("questions/2", { text: "Which phone?" })
+    await pass(1)
+    await store.answer(
+      now(),
+      now().questions.map((question) => ({ question, text: "Both" })),
+    )
+    const last = sent().at(-1)?.params
+    expect(last?.conversationId).toBe(now().about.chat)
+    expect(last?.text).toContain("Which phone?")
+    expect([...now().answers]).toEqual([
+      [1, "Both"],
+      [2, "Both"],
+    ])
+  })
+
+  it("stops everyone when a limit is used up, and says which", async () => {
+    const { store, now, say, pass, stopped } = await underway({ runs: 1 }, () => [])
+    await store.approve(now())
+    await say("agents/wren", { ...examples.agent, chat: "helper" })
+    await say("runs/1", examples.run)
+    await pass(1)
+    expect(now().about.ended?.why).toMatch(/1 run/)
+    const lead = now().about.chat
+    expect(stopped()).toEqual([
+      `${lead} next`,
+      `${lead} now`,
+      "helper next",
+      "helper now",
+    ])
+  })
+
+  it("counts no time while it is paused", async () => {
+    const { store, now, pass } = await underway({ minutes: 30 }, () => [
+      { conversationId: "00000002-id", running: true },
+    ])
+    await store.approve(now())
+    await pass(20)
+    await store.pause(now())
+    await pass(500)
+    expect(now().about.ended).toBeUndefined()
+    await store.resume(now())
+    await pass(5)
+    expect(now().about.ended).toBeUndefined()
+    await pass(6)
+    expect(now().about.ended?.why).toMatch(/30 min/)
+  })
+
+  it("asks agents that came to rest to go on, once for each step of progress", async () => {
+    const { store, now, say, pass, sent } = await underway({}, () => [])
+    await store.approve(now())
+    const asked = () =>
+      sent().filter((each) => String(each.params.text).startsWith("Your turn ended"))
+        .length
+    await pass(1)
+    await pass(1)
+    await pass(1)
+    expect(asked()).toBe(1)
+    await say("runs/1", examples.run)
+    await pass(1)
+    await pass(1)
+    expect(asked()).toBe(2)
+    expect(now().about.ended).toBeUndefined()
+  })
+
+  it("ends when the lead says it is over, and goes on when asked", async () => {
+    const { store, now, say, pass, sent } = await underway({}, () => [])
+    await store.approve(now())
+    await say("finish", examples.finish)
+    await pass(1)
+    expect(now().about.ended?.why).toBe(examples.finish.text)
+    await store.resume(now())
+    await pass(1)
+    expect(now().about.ended).toBeUndefined()
+    expect(now().finish).toBeUndefined()
+    expect(sent().some((each) => String(each.params.text).startsWith("Go on"))).toBe(true)
   })
 })

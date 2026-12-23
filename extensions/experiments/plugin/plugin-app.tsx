@@ -93,7 +93,9 @@ export function PluginApp({
   const toList = () => setTrail([{ at: "list" }])
   const back = () => setTrail((held) => (held.length > 1 ? held.slice(0, -1) : held))
   const spot = JSON.stringify(place)
-  useLayoutEffect(() => window.scrollTo(0, 0), [spot])
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0)
+  }, [spot])
 
   if (settings === undefined)
     return (
