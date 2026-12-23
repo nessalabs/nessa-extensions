@@ -51,6 +51,7 @@ describe("an experiment read from its records", () => {
     const entry = only({
       plan: { ...examples.plan, baseline },
       document: examples.document,
+      place: examples.place,
       "questions/1": examples.question,
       "runs/1": examples.run,
       "agents/wren": examples.agent,
@@ -174,10 +175,28 @@ describe("what the agent is told", () => {
       })),
     }
     const limits = { goal: true, money: 1_000, minutes: 10_000, runs: 1_000 }
+    const place = {
+      cloud: "lambda",
+      shape: "s".repeat(64),
+      what: "w".repeat(200),
+      hours: 720,
+      rate: 23.92,
+    } as const
+    const machine = {
+      cloud: "lambda",
+      group: "xp-e1e1e1e1-1000",
+      what: place.what,
+      number: 1_000,
+      from: 0,
+      until: 1,
+    } as const
     const all = [
       opening("e1e1e1e1", made, "i".repeat(maxInstructionBytes)),
       planning("e1e1e1e1", made, limits),
       approval("e1e1e1e1", made, limits),
+      planning("e1e1e1e1", { ...made, place }, limits),
+      approval("e1e1e1e1", made, limits, machine),
+      continuing(limits, machine),
     ]
     for (const written of all)
       expect(bytesOf(written)).toBeLessThanOrEqual(maxMessageBytes)

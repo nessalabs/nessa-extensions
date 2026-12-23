@@ -70,6 +70,43 @@ function nessa(
       restarted,
     }
   }
+  const machines = new Set<string>()
+  const compute: NonNullable<Nessa["client"]["compute"]> = {
+    accounts: async () => {
+      await answer("compute.accounts")
+      return {
+        accounts: [
+          { cloud: "boat", connected: true, endsMachinesItself: true },
+          { cloud: "modal", connected: false, endsMachinesItself: true },
+        ],
+      }
+    },
+    prices: async () => {
+      await answer("compute.prices")
+      return {
+        checkedOn: "2026-12-23",
+        prices: [
+          { cloud: "boat", shape: "default", gpus: 0, cpus: 4, microsPerHour: 40_000 },
+        ],
+      }
+    },
+    offers: (params) => answer("compute.offers", params),
+    group: async (params) => {
+      await answer("compute.group", params)
+      if (!machines.has(params.group)) throw new Refusal("compute_not_found")
+      return { ready: true, machines: [{ state: "running" }] }
+    },
+    start: async (params) => {
+      machines.add(params.group)
+      await answer("compute.start", params)
+      return { ready: false, machines: [{ state: "starting" }] }
+    },
+    stop: async (params) => {
+      await answer("compute.stop", params)
+      if (!machines.delete(params.group)) throw new Refusal("compute_not_found")
+      return {}
+    },
+  }
   const host: Nessa = {
     theme: "light",
     onContext: (hear) => {
@@ -79,6 +116,7 @@ function nessa(
     refusal: (cause) => (cause instanceof Refusal ? cause.code : undefined),
     open: ({ conversationId }) => answer("open", { conversationId }),
     client: {
+      compute,
       appRecords: {
         list: (params) => answer("record.list", params),
         read: (params) =>
@@ -98,7 +136,7 @@ function nessa(
         answer("conversation.send", { conversationId, text, ...ids }),
     },
   }
-  return { host, calls, held, arrived }
+  return { host, calls, held, arrived, machines }
 }
 
 function opened(host: Nessa, clock = { now: 1_000_000 }) {
@@ -414,8 +452,21 @@ async function underway(
     method: string,
     code: string | (() => string | undefined) | undefined,
   ) => void (code === undefined ? refused.delete(method) : refused.set(method, code))
-  const { arrived } = fake
-  return { store, now, say, pass, sent, stopped, refuse, arrived, later, clock }
+  const { arrived, machines, calls } = fake
+  return {
+    store,
+    now,
+    say,
+    pass,
+    sent,
+    stopped,
+    refuse,
+    arrived,
+    machines,
+    calls,
+    later,
+    clock,
+  }
 }
 
 describe("an experiment from its goal to its end", () => {
@@ -745,5 +796,157 @@ describe("an experiment from its goal to its end", () => {
     expect(now().about.ended).toBeUndefined()
     expect(now().finish).toBeUndefined()
     expect(sent().some((each) => String(each.params.text).startsWith("Go on"))).toBe(true)
+  })
+})
+
+const boat = {
+  cloud: "boat",
+  shape: "default",
+  what: "4 CPUs",
+  hours: 2,
+  rate: 0.5,
+} as const
+
+describe("an experiment on a rented machine", () => {
+  const rented = async () => {
+    const all = await underway({}, () => [])
+    await all.store.back(all.now(), "limits")
+    await all.store.plan(all.now(), {}, boat)
+    await all.say("plan", { ...examples.plan, baseline: examples.baseline })
+    await all.say("document", examples.document)
+    await all.pass(1)
+    return all
+  }
+  const calledFor = (all: Awaited<ReturnType<typeof rented>>, method: string) =>
+    all.calls.filter((each) => each.method === method)
+
+  it("says what can be rented, and nothing when it may not rent", async () => {
+    const all = await rented()
+    const rentals = await all.store.rentals()
+    expect(rentals).toMatchObject({ allowed: true, checkedOn: "2026-12-23" })
+    expect(rentals.shapes).toMatchObject([{ cloud: "boat", rate: 0.04, cpus: 4 }])
+    expect([...rentals.connected]).toEqual(["boat"])
+    all.refuse("compute.accounts", "forbidden")
+    expect((await all.store.rentals()).allowed).toBe(false)
+    all.refuse("compute.accounts", "unavailable")
+    await expect(all.store.rentals()).rejects.toBeInstanceOf(Failed)
+  })
+
+  it("rents only once the plan is approved, and tells the lead which machine", async () => {
+    const all = await rented()
+    expect(calledFor(all, "compute.start")).toHaveLength(0)
+    await all.store.approve(all.now())
+    const { machine, step } = all.now().about
+    expect(calledFor(all, "compute.start").map((each) => each.params)).toEqual([
+      {
+        cloud: "boat",
+        group: machine?.group,
+        size: 1,
+        shape: "default",
+        seconds: 7_200,
+      },
+    ])
+    expect(step).toBeUndefined()
+    expect(all.sent().at(-1)?.params.text).toContain(`group "${machine?.group}"`)
+    await all.pass(1)
+    expect(calledFor(all, "compute.stop")).toHaveLength(0)
+    expect(all.store.shown().machines.get(all.now().id)).toBe("ready")
+  })
+
+  it("gives back what may have started when renting fails, and tells nobody to start", async () => {
+    const all = await rented()
+    const told = all.sent().length
+    all.refuse("compute.start", "compute_no_room")
+    await expect(all.store.approve(all.now())).rejects.toThrow(/no machine of this kind/)
+    expect(all.machines.size).toBe(0)
+    expect(all.sent()).toHaveLength(told)
+    expect(all.now().about.step).toBe("plan")
+    all.refuse("compute.start", undefined)
+    await all.store.approve(all.now())
+    expect(all.now().about.machine?.number).toBe(2)
+    expect(all.machines.size).toBe(1)
+  })
+
+  it("keeps trying to give a machine back that nobody uses", async () => {
+    const all = await rented()
+    all.refuse("compute.start", "compute_uncertain")
+    all.refuse("compute.stop", "compute_unavailable")
+    await expect(all.store.approve(all.now())).rejects.toBeInstanceOf(Failed)
+    await all.pass(1)
+    expect(all.machines.size).toBe(1)
+    expect(all.store.shown().stuck.get(all.now().id)).toContain("could not be stopped")
+    all.refuse("compute.stop", undefined)
+    await all.pass(2)
+    expect(all.machines.size).toBe(0)
+    expect(all.now().about.machine?.stopped).toBeDefined()
+    expect(all.store.shown().stuck.size).toBe(0)
+  })
+
+  it("leaves a machine alone that another window is still renting", async () => {
+    const all = await rented()
+    const { machine: _none, ...about } = all.now().about
+    all.machines.add("xp-other")
+    const machine = {
+      cloud: "boat",
+      group: "xp-other",
+      what: "4 CPUs",
+      number: 1,
+      from: all.clock.now,
+      until: all.clock.now + 7_200_000,
+    }
+    await all.say("about", { ...about, machine })
+    await all.pass(2)
+    expect(all.machines.has("xp-other")).toBe(true)
+    await all.pass(50)
+    expect(all.machines.has("xp-other")).toBe(false)
+  })
+
+  it("gives the machine back when it ends, and rents another to go on", async () => {
+    const all = await rented()
+    await all.store.approve(all.now())
+    all.clock.now += 3_600_000
+    await all.store.end(all.now(), "Enough")
+    expect(all.machines.size).toBe(0)
+    await all.store.resume(all.now())
+    const { machine } = all.now().about
+    expect(machine).toMatchObject({ number: 2, before: 0.5 })
+    expect(all.machines).toEqual(new Set([machine?.group]))
+    expect(all.sent().at(-1)?.params.text).toContain(`group "${machine?.group}"`)
+  })
+
+  it("keeps the machine through a pause, unless it is given back", async () => {
+    const all = await rented()
+    await all.store.approve(all.now())
+    await all.store.pause(all.now())
+    expect(all.machines.size).toBe(1)
+    await all.store.giveBack(all.now())
+    expect(all.machines.size).toBe(0)
+    await all.pass(1)
+    expect(all.now().about.ended).toBeUndefined()
+    await all.store.resume(all.now())
+    expect(all.now().about.machine?.number).toBe(2)
+  })
+
+  it("ends when its machine is gone, or its time is up", async () => {
+    const lost = await rented()
+    await lost.store.approve(lost.now())
+    lost.machines.clear()
+    await lost.pass(5)
+    expect(lost.now().about.ended?.why).toBe("Its machine stopped")
+    const late = await rented()
+    await late.store.approve(late.now())
+    await late.pass(125)
+    expect(late.now().about.ended?.why).toBe("The time of its machine is up")
+  })
+
+  it("is not deleted while its machine can't be stopped", async () => {
+    const all = await rented()
+    await all.store.approve(all.now())
+    all.refuse("compute.stop", "compute_unavailable")
+    await expect(all.store.remove(all.now())).rejects.toBeInstanceOf(Failed)
+    expect(all.now().about.machine).toBeDefined()
+    all.refuse("compute.stop", undefined)
+    await all.store.remove(all.now())
+    expect(all.machines.size).toBe(0)
   })
 })

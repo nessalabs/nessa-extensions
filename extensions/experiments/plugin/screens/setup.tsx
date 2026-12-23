@@ -8,6 +8,7 @@ import { useId, useState, type ReactNode } from "react"
 
 import type { About, Document, Helper, Limits, SetupStep } from "../notebook.ts"
 import { agents, runsOn, type Settings } from "../settings.ts"
+import { noRentals, placeWords, type Place, type Rentals } from "../machines.ts"
 import type { Answer, NewExperiment } from "../store.ts"
 import { listOf, type Experiment } from "../view.ts"
 import { Asks } from "./asks.tsx"
@@ -25,7 +26,9 @@ import {
   useAction,
 } from "./parts.tsx"
 
-const steps = ["Goal", "Agents", "Limits", "Plan"] as const
+import { choiceOf, pickedOf, useRentals, WherePicker } from "./where.tsx"
+
+const steps = ["Goal", "Agents", "Where and when", "Plan"] as const
 
 function Steps({ at }: { readonly at: number }) {
   return (
@@ -380,25 +383,45 @@ function pick({
 }
 
 function LimitsStep({
-  about,
+  experiment,
   settings,
+  onRentals,
   onPlan,
 }: {
-  readonly about: About
+  readonly experiment: Experiment
   readonly settings: Settings
-  readonly onPlan: (limits: Limits) => Promise<void>
+  readonly onRentals: () => Promise<Rentals>
+  readonly onPlan: (limits: Limits, place: Place | undefined) => Promise<void>
 }) {
+  const { about, suggested } = experiment.entry
+  const looked = useRentals(onRentals)
+  // Limits are kept together with the place, so once they are there, so is the choice.
+  const [choice, setChoice] = useState(() =>
+    choiceOf(about.place, about.limits !== undefined),
+  )
+  const picked =
+    looked.rentals === undefined ? undefined : pickedOf(choice, looked.rentals, suggested)
+  const waiting = looked.rentals === undefined && looked.trouble === undefined
   const [draft, setDraft] = useState(() =>
     draftOf(about.limits ?? { goal: true, runs: settings.runs }, settings.runs),
   )
   const limits = limitsIn(draft)
   const plan = useAction(async () => {
-    if (limits !== undefined) await onPlan(limits)
+    if (limits !== undefined) await onPlan(limits, picked?.place)
   })
   const words = limits === undefined ? [] : limitWords(limits)
   return (
     <div className="stepbody">
-      <h2>When does it stop?</h2>
+      <h2>Where does it run?</h2>
+      <WherePicker
+        looked={looked}
+        choice={choice}
+        picked={picked ?? pickedOf(choice, noRentals, undefined)}
+        asked={suggested}
+        reading={experiment.members[0]?.atWork === true}
+        onChange={setChoice}
+      />
+      <h2 className="next">When does it stop?</h2>
       <LimitRules draft={draft} onChange={setDraft} />
       <p className="sub small" role="status">
         {limits === undefined
@@ -414,11 +437,17 @@ function LimitsStep({
         <button
           type="button"
           className="btn main"
-          disabled={limits === undefined || plan.pending}
+          disabled={
+            limits === undefined ||
+            plan.pending ||
+            waiting ||
+            picked?.missing !== undefined
+          }
           onClick={() => void plan.run()}
         >
           Write the plan
         </button>
+        <span className="sub">{picked?.missing ?? ""}</span>
       </div>
     </div>
   )
@@ -514,6 +543,17 @@ export function PlanDocument({
         </p>
       </section>
       <section className="part">
+        <h2>Where it runs</h2>
+        <p>{placeWords(about.place)}</p>
+        {about.place === undefined ? null : (
+          <p className="sub small">
+            {onChange === undefined
+              ? "* An estimate from public prices, before taxes."
+              : "It is rented when you approve, and given back when the experiment ends. * An estimate from public prices, before taxes."}
+          </p>
+        )}
+      </section>
+      <section className="part">
         <h2>When it stops</h2>
         <p>
           {words.length === 0
@@ -553,7 +593,8 @@ export function SetupScreen({
     readonly back: () => void
     readonly start: () => Promise<void>
     readonly choose: (helpers: readonly Helper[]) => Promise<void>
-    readonly plan: (limits: Limits) => Promise<void>
+    readonly rentals: () => Promise<Rentals>
+    readonly plan: (limits: Limits, place: Place | undefined) => Promise<void>
     readonly step: (step: SetupStep) => Promise<void>
     readonly answer: (answers: readonly Answer[]) => Promise<void>
     readonly changePlan: (part: string | undefined, text: string) => Promise<void>
@@ -619,13 +660,15 @@ export function SetupScreen({
             {approve.trouble === undefined
               ? entry.plan === undefined
                 ? "The lead has not written the numbers yet."
-                : "Nothing runs until you approve."
+                : about.place === undefined
+                  ? "Nothing runs until you approve."
+                  : "Nothing is rented until you approve."
               : null}
             <Trouble of={approve.trouble} />
           </span>
           <span className="acts">
             <button type="button" className="quiet" onClick={() => void step3.run()}>
-              Limits
+              Where and when
             </button>
             <button
               type="button"
@@ -635,7 +678,9 @@ export function SetupScreen({
               }
               onClick={() => void approve.run()}
             >
-              Approve and start
+              {approve.pending && about.place !== undefined
+                ? "Renting the machine…"
+                : "Approve and start"}
             </button>
           </span>
         </div>
@@ -680,7 +725,8 @@ export function SetupScreen({
         </Fold>
       ) : null}
       {at > 2 ? (
-        <Fold label="Limits" onChange={() => void step3.run()}>
+        <Fold label="Where and when" onChange={() => void step3.run()}>
+          {placeWords(about.place)}{" "}
           {limitWords(experiment.limits).length === 0
             ? "No limit"
             : `Stops when ${listOf(limitWords(experiment.limits), "or")}`}
@@ -709,7 +755,12 @@ export function SetupScreen({
           ) : null}
           {at === 1 ? <Team about={about} onChoose={on.choose} /> : null}
           {at === 2 ? (
-            <LimitsStep about={about} settings={settings} onPlan={on.plan} />
+            <LimitsStep
+              experiment={experiment}
+              settings={settings}
+              onRentals={on.rentals}
+              onPlan={on.plan}
+            />
           ) : null}
           {at === 3 && asks === null ? (
             reading ? (

@@ -460,17 +460,20 @@ export function Switch({
   )
 }
 
-/** Says what is about to be lost, and asks. */
+/** Says what is about to be lost or paid, and asks. */
 export function Confirm({
   title,
   children,
   yes,
   no,
+  loses = true,
   onYes,
   onNo,
 }: {
   readonly title: string
   readonly children: ReactNode
+  /** Whether something is lost by it, which its button shows. */
+  readonly loses?: boolean
   readonly yes: string
   readonly no: string
   readonly onYes: () => Promise<void>
@@ -494,7 +497,7 @@ export function Confirm({
       <div className="end">
         <button
           type="button"
-          className="btn danger"
+          className={loses ? "btn danger" : "btn main"}
           disabled={act.pending}
           onClick={() => void act.run()}
         >

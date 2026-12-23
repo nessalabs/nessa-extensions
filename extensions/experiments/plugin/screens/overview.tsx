@@ -1,6 +1,7 @@
 /** Where an experiment stands, and everything one can do about it. */
 import { useState } from "react"
 
+import { about as estimate, cloudNames, hourly } from "../machines.ts"
 import type { Limits } from "../notebook.ts"
 import {
   ago,
@@ -17,10 +18,11 @@ import {
   type Experiment,
   type Run,
 } from "../view.ts"
+import type { MachineState } from "../store.ts"
 import { Status } from "./agents.tsx"
 import { Chart, chartsFor, Key, LaneMap, type ChartId } from "./charts.tsx"
 import { LimitsEditor } from "./limits.tsx"
-import { Dot, Face, Icon, Pill, Progress, Say, VerdictMark } from "./parts.tsx"
+import { Confirm, Dot, Face, Icon, Pill, Progress, Say, VerdictMark } from "./parts.tsx"
 import { Pieces } from "./piece.tsx"
 import type { Go } from "./place.ts"
 
@@ -83,9 +85,18 @@ function Standing({
         })}
         <dl className="fact">
           <dt>{money === undefined ? "Time" : "Spent"}</dt>
-          <dd>{money === undefined ? duration(minutes) : dollars(money)}</dd>
+          <dd>
+            {money === undefined
+              ? duration(minutes)
+              : experiment.machine?.cost === undefined
+                ? dollars(money)
+                : estimate(money)}
+          </dd>
           <dd className="sub">
-            {money === undefined ? "" : `${duration(minutes)}, `}on this computer
+            {money === undefined ? "" : `${duration(minutes)}, `}on{" "}
+            {experiment.machine === undefined
+              ? "this computer"
+              : cloudNames[experiment.machine.held.cloud]}
           </dd>
         </dl>
       </div>
@@ -379,6 +390,94 @@ function Stopping({
   )
 }
 
+const machineWords = {
+  starting: "Getting ready",
+  ready: "Running",
+  broken: "Something is wrong with it",
+  gone: "It has stopped",
+} as const
+
+/** The rented machine: what it is, how long it has left, and giving it back. */
+function MachineCard({
+  experiment,
+  now,
+  machineState,
+  onGiveBack,
+}: {
+  readonly experiment: Experiment
+  readonly now: number
+  readonly machineState: MachineState | undefined
+  readonly onGiveBack: () => Promise<void>
+}) {
+  const [asking, setAsking] = useState(false)
+  const { machine, state } = experiment
+  if (machine === undefined) return null
+  const { held, live, cost } = machine
+  const left = Math.max(1, Math.ceil((held.until - now) / 60_000))
+  // While agents work on it, stopping the experiment is what gives it back.
+  const idle = live && (state === "paused" || state === "done")
+  return (
+    <section className="card" aria-label="Its machine">
+      <div className="cardhead">
+        <h2>
+          {cloudNames[held.cloud]}, {held.what}
+        </h2>
+        {idle && !asking ? (
+          <button type="button" className="quiet edge" onClick={() => setAsking(true)}>
+            Stop the machine
+          </button>
+        ) : null}
+      </div>
+      <dl className="machine">
+        <div>
+          <dt>Machine</dt>
+          <dd>
+            {live
+              ? machineState === undefined
+                ? "Rented"
+                : machineWords[machineState]
+              : "Given back"}
+          </dd>
+        </div>
+        {live ? (
+          <div>
+            <dt>Time left</dt>
+            <dd>{duration(left)}</dd>
+          </div>
+        ) : null}
+        <div>
+          <dt>{live ? "Cost so far" : "Cost"}</dt>
+          <dd>{cost === undefined ? "Not known" : estimate(cost)}</dd>
+        </div>
+        <div>
+          <dt>Price</dt>
+          <dd>{hourly(held.rate)}</dd>
+        </div>
+      </dl>
+      {idle ? (
+        <p className="warn small">
+          Nobody works on it now, and it still costs {hourly(held.rate)}.
+        </p>
+      ) : null}
+      {asking && idle ? (
+        <Confirm
+          title="Stop the machine?"
+          yes="Stop it"
+          no="Keep it"
+          onYes={async () => {
+            await onGiveBack()
+            setAsking(false)
+          }}
+          onNo={() => setAsking(false)}
+        >
+          Everything on it is erased. Going on later rents a new one.
+        </Confirm>
+      ) : null}
+      <p className="sub small">* An estimate from public prices, before taxes.</p>
+    </section>
+  )
+}
+
 function Learned({
   experiment,
   go,
@@ -454,10 +553,14 @@ export function OverviewTab({
   go,
   onSuggest,
   onLimit,
+  machineState,
+  onGiveBack,
 }: {
   readonly experiment: Experiment
   readonly now: number
   readonly go: Go
+  readonly machineState: MachineState | undefined
+  readonly onGiveBack: () => Promise<void>
   readonly onSuggest: (text: string) => Promise<void>
   readonly onLimit: (limits: Limits) => Promise<void>
 }) {
@@ -466,6 +569,12 @@ export function OverviewTab({
     <div className="stack">
       <Heard experiment={experiment} now={now} />
       <Standing experiment={experiment} go={go} />
+      <MachineCard
+        experiment={experiment}
+        now={now}
+        machineState={machineState}
+        onGiveBack={onGiveBack}
+      />
       {best === undefined ? null : (
         <Pieces
           experiment={experiment}

@@ -18,6 +18,11 @@ export interface NewChat {
   readonly model?: string
 }
 
+export interface MachineGroup {
+  readonly cloud: string
+  readonly group: string
+}
+
 /** The part of `NessaPage` (`@nessa/client` in nessalabs/nessa-agent) used here. */
 export interface Nessa {
   readonly client: {
@@ -34,6 +39,21 @@ export interface Nessa {
     readonly conversation: {
       list(): Promise<unknown>
       read(conversationId: string): Promise<unknown>
+    }
+    /** Absent in a Nessa from before it rented machines. */
+    readonly compute?: {
+      accounts(): Promise<unknown>
+      prices(): Promise<unknown>
+      offers(params: { readonly cloud: string }): Promise<unknown>
+      group(params: MachineGroup): Promise<unknown>
+      start(
+        params: MachineGroup & {
+          readonly size: number
+          readonly shape: string
+          readonly seconds: number
+        },
+      ): Promise<unknown>
+      stop(params: MachineGroup): Promise<unknown>
     }
     stopThread(
       conversationId: string,
@@ -73,6 +93,24 @@ const said: Readonly<Record<string, string>> = {
   app_records_full: "There is no room for more. Delete an experiment you no longer need.",
   app_record_conflict: "This was changed in another window. Go back and open it again.",
   app_limit_reached: "Too many experiments are running. Try again when one ends.",
+  vault_locked: "Nessa is locked. Unlock it in its Settings, then try again.",
+  compute_not_configured: "This Nessa can't rent machines.",
+  compute_not_connected:
+    "That account isn't connected any more. Connect it in Nessa's Settings, under Accounts.",
+  compute_key_refused:
+    "The provider refused the saved key. Connect the account again in Nessa's Settings.",
+  compute_account_refused:
+    "The provider refused your account. It may need a payment method, or a larger plan for this size.",
+  compute_quota: "Your account may not run more machines right now.",
+  compute_no_room:
+    "There is no machine of this kind free right now. Try another, or wait.",
+  compute_shape_not_offered:
+    "The provider doesn't offer this machine any more. Pick another.",
+  compute_unavailable: "The provider can't be reached. Try again.",
+  compute_uncertain:
+    "The provider did not say whether the machine started. Look in Nessa's Settings, under Accounts.",
+  compute_left_running:
+    "A machine may still be running. Look in Nessa's Settings, under Accounts.",
   agent_not_configured:
     "That agent isn't set up in Nessa. Set it up there, or make a new experiment with another.",
 }

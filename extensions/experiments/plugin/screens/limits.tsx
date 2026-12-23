@@ -144,7 +144,7 @@ export function LimitRules({
       />
       <Rule
         name="Money"
-        note="Counts what the agents report a run cost, not your subscription"
+        note="What the agents report and what the machine costs, not your subscription"
         on={draft.on.money}
         onChange={turn("money")}
       >
