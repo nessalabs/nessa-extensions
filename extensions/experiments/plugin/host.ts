@@ -4,15 +4,15 @@
  * call Nessa's own apps make, as the plugin and within what the person allowed.
  */
 
-/** A page of the plugin's records, after `cursor` when one is given. */
+/** A page of the plugin's records, after a place when one is given. */
 export interface RecordCursor {
   readonly revision: number
   readonly deletions: number
 }
 
 export interface NewChat {
-  readonly conversationId: string
-  readonly channelId: string
+  readonly sessionId: string
+  readonly projectId: string
   readonly approvalMode: "auto"
   readonly agent?: string
   readonly model?: string
@@ -77,12 +77,12 @@ export interface Nessa {
     }
     readonly sessions: {
       list(): Promise<unknown>
-      get(params: { readonly conversationId: string }): Promise<unknown>
+      get(params: { readonly sessionId: string }): Promise<unknown>
       create(chat: NewChat): Promise<unknown>
       send(
         message: {
-          readonly conversationId: string
-          readonly executionId: string
+          readonly sessionId: string
+          readonly turnId: string
           readonly text: string
           readonly attachments: []
           readonly files: []
@@ -90,8 +90,8 @@ export interface Nessa {
         options: { readonly requestId: string },
       ): Promise<unknown>
       stopTurn(turn: {
-        readonly conversationId: string
-        readonly executionId: string
+        readonly sessionId: string
+        readonly turnId: string
       }): Promise<unknown>
     }
     readonly machines?: Partial<Compute>
@@ -101,7 +101,7 @@ export interface Nessa {
   readonly theme: "light" | "dark"
   /** The page's own project, once Nessa has read it, then each change. */
   onContext(handler: (context: { readonly projectId?: string }) => void): () => void
-  open(what: { readonly kind: "chat"; readonly conversationId: string }): Promise<unknown>
+  open(what: { readonly kind: "session"; readonly sessionId: string }): Promise<unknown>
 }
 
 declare global {
@@ -112,17 +112,18 @@ declare global {
 }
 
 const said: Readonly<Record<string, string>> = {
-  forbidden: "Nessa doesn't allow this. Check what Experiments may do in Settings.",
+  not_allowed: "Nessa doesn't allow this. Check what Experiments may do in Settings.",
   app_unavailable: "Experiments isn't set up yet.",
   app_session_closed: "Nessa closed the connection. Try again.",
   unavailable: "Nessa isn't ready. Try again.",
   too_many_requests: "Nessa is busy. Try again.",
   not_found: "The agent's chat was deleted.",
-  conversation_not_found: "The agent's chat was deleted.",
-  conversation_deleted: "The agent's chat was deleted.",
-  app_records_full: "There is no room for more. Delete an experiment you no longer need.",
-  app_record_conflict: "This was changed in another window. Go back and open it again.",
-  app_limit_reached: "Too many experiments are running. Try again when one ends.",
+  session_not_found: "The agent's chat was deleted.",
+  session_deleted: "The agent's chat was deleted.",
+  record_limit_reached:
+    "There is no room for more. Delete an experiment you no longer need.",
+  revision_moved: "This was changed in another window. Go back and open it again.",
+  plugin_limit_reached: "Too many experiments are running. Try again when one ends.",
   vault_locked: "Nessa is locked. Unlock it in its Settings, then try again.",
   compute_not_configured: "This Nessa can't rent machines.",
   compute_not_connected:

@@ -220,14 +220,14 @@ const restingFor = 20_000
 /** What stopping a turn answers when the turn had ended. */
 const over = new Set([
   "not_found",
-  "conversation_not_found",
-  "conversation_deleted",
+  "session_not_found",
+  "session_deleted",
   "stale_execution",
   "execution_not_active",
 ])
 
 /** What asking for a chat answers when it was deleted, or never made. */
-const gone = new Set(["not_found", "conversation_not_found", "conversation_deleted"])
+const gone = new Set(["not_found", "session_not_found", "session_deleted"])
 
 const refusedWith = (cause: unknown, codes: ReadonlySet<string>) =>
   cause instanceof Failed && codes.has(cause.code ?? "")
@@ -235,13 +235,13 @@ const refusedWith = (cause: unknown, codes: ReadonlySet<string>) =>
 const unstopped = "Its machine could not be stopped yet."
 
 /** What a write answers when another window wrote first. */
-const changed = new Set(["app_record_conflict"])
+const changed = new Set(["revision_moved"])
 
 /** Why no machine can be running for this page: nothing to rent with, or never let to. */
 const noMachines = new Set([
   "compute_not_configured",
   "compute_not_connected",
-  "forbidden",
+  "not_allowed",
 ])
 
 /** What says that nothing was started: anything that may have been left is told by another code. */
@@ -401,12 +401,12 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     chat: string,
     text: string,
     requestId = timing.newId(),
-    executionId = timing.newId(),
+    turnId = timing.newId(),
   ) => {
     if (bytesOf(text) > maxMessageBytes) throw new Failed(tooLong)
     await inWords(
       sessions.send(
-        { conversationId: chat, executionId, text, attachments: [], files: [] },
+        { sessionId: chat, turnId, text, attachments: [], files: [] },
         { requestId },
       ),
     )
@@ -472,8 +472,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       await send(chat, text, ids.send, ids.execution)
     } catch (cause) {
       if (!refusedWith(cause, new Set(["submission_unresolved"]))) throw cause
-      if (hasTurn(await inWords(sessions.get({ conversationId: chat })), ids.execution))
-        return
+      if (hasTurn(await inWords(sessions.get({ sessionId: chat })), ids.execution)) return
       const fresh = { send: timing.newId(), execution: timing.newId() }
       await renew(fresh)
       await send(chat, text, fresh.send, fresh.execution)
@@ -581,14 +580,14 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     revision: number,
     settings: Settings,
   ) => {
-    const channelId = project
-    if (channelId === undefined) throw new Failed("Experiments isn't set up yet.")
+    const projectId = project
+    if (projectId === undefined) throw new Failed("Experiments isn't set up yet.")
     const text = opening(id, about, settings.instructions)
     if (bytesOf(text) > maxMessageBytes) throw new Failed(tooLong)
     await inWords(
       sessions.create({
-        conversationId: about.chat,
-        channelId,
+        sessionId: about.chat,
+        projectId,
         approvalMode: "auto",
         ...(about.agent === undefined ? {} : { agent: about.agent }),
         ...(about.model === undefined ? {} : { model: about.model }),
@@ -606,13 +605,13 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     } catch (cause) {
       // The same ids with other words: the first message did arrive, and only
       // its answer was lost before the settings changed.
-      if (!(cause instanceof Failed && cause.code === "submission_conflict")) throw cause
+      if (!(cause instanceof Failed && cause.code === "request_reused")) throw cause
     }
     try {
       await write(`${root}${id}/about`, { ...made, started: true }, at)
     } catch (cause) {
       // Deleted, or started from another window, since it was read.
-      if (!(cause instanceof Failed && cause.code === "app_record_conflict")) throw cause
+      if (!(cause instanceof Failed && cause.code === "revision_moved")) throw cause
     }
   }
 
@@ -839,11 +838,9 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
 
   /** Stops every turn that runs or waits in `chat`. */
   const stopChat = async (chat: string) => {
-    for (const executionId of openTurns(
-      await inWords(sessions.get({ conversationId: chat })),
-    ))
+    for (const turnId of openTurns(await inWords(sessions.get({ sessionId: chat }))))
       try {
-        await inWords(sessions.stopTurn({ conversationId: chat, executionId }))
+        await inWords(sessions.stopTurn({ sessionId: chat, turnId }))
       } catch (cause) {
         // It ended by itself in between.
         if (!refusedWith(cause, over)) throw cause
@@ -1035,7 +1032,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
           await alone(entry, act)
         } catch (cause) {
           // Another window did it: the next read shows what it did.
-          if (cause instanceof Failed && cause.code === "app_record_conflict") return
+          if (cause instanceof Failed && cause.code === "revision_moved") return
           stick(id, `${failed} ${failureText(cause)}`)
         }
       }
@@ -1172,7 +1169,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       try {
         account = await inWords(held.listComputeAccounts())
       } catch (cause) {
-        if (refusedWith(cause, new Set(["forbidden"]))) return noRentals
+        if (refusedWith(cause, new Set(["not_allowed"]))) return noRentals
         throw cause
       }
       // Without the list nothing has a price, and all else works.
@@ -1287,7 +1284,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
         const unheard =
           start !== undefined &&
           !hasTurn(
-            await inWords(sessions.get({ conversationId: start.chat })),
+            await inWords(sessions.get({ sessionId: start.chat })),
             start.execution,
           )
         const kept = renews ? await rent(asked) : asked
@@ -1308,7 +1305,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       }),
     openChat: async (chat) => {
       try {
-        await inWords(nessa.open({ kind: "chat", conversationId: chat }))
+        await inWords(nessa.open({ kind: "session", sessionId: chat }))
       } catch (cause) {
         throw refusedWith(cause, gone)
           ? new Failed(

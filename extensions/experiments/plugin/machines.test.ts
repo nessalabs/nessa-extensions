@@ -15,7 +15,7 @@ import {
 import { choiceOf, pickedOf } from "./screens/where.tsx"
 
 const accounts = {
-  accounts: [
+  items: [
     { cloud: "boat", connected: true, endsMachinesItself: true },
     { cloud: "modal", connected: false, endsMachinesItself: true },
     { cloud: "lambda", connected: true, endsMachinesItself: false },
@@ -24,7 +24,7 @@ const accounts = {
 }
 const prices = {
   checkedOn: "2026-12-23",
-  prices: [
+  items: [
     {
       cloud: "boat",
       shape: "small",
@@ -58,7 +58,7 @@ const offers = new Map<Cloud, unknown>([
   [
     "lambda",
     {
-      offers: [
+      items: [
         {
           shape: "gpu_1x_a10",
           gpu: "A10 (24 GB PCIe)",
@@ -94,7 +94,7 @@ describe("what can be rented", () => {
   })
 
   it("has no prices, and still works, when nothing it reads makes sense", () => {
-    expect(rentalsOf("?", { prices: 3 }, new Map([["lambda", null]]))).toEqual({
+    expect(rentalsOf("?", { items: 3 }, new Map([["lambda", null]]))).toEqual({
       allowed: true,
       connected: new Set(),
       endsItself: new Set(),
