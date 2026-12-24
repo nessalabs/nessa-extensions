@@ -1,9 +1,10 @@
 /** When an experiment stops by itself: any of four ways, or none. */
-import { useState, type ReactNode } from "react"
+import { useState } from "react"
 
 import type { Limits } from "../notebook.ts"
 import { dollars, duration, type Experiment } from "../view.ts"
-import { Choose, Switch, Trouble, useAction } from "./parts.tsx"
+import { Trouble, useAction } from "./parts.tsx"
+import { Choose, ChooseMany } from "./menu.tsx"
 
 type Unit = "hours" | "days"
 const units = [
@@ -69,30 +70,16 @@ export function limitWords(limits: Limits): readonly string[] {
   ]
 }
 
-function Rule({
-  name,
-  note,
-  on,
-  onChange,
-  children,
-}: {
-  readonly name: string
-  readonly note: string
-  readonly on: boolean
-  readonly onChange: (on: boolean) => void
-  readonly children?: ReactNode
-}) {
-  return (
-    <div className={on ? "rule" : "rule off"}>
-      <Switch label={name} on={on} onChange={onChange} />
-      <span className="l">
-        {name}
-        <small>{on ? note : ""}</small>
-      </span>
-      <span className="v">{on ? children : null}</span>
-    </div>
-  )
-}
+const ways = [
+  { id: "goal", name: "Goal reached", note: "The plan names the number" },
+  {
+    id: "money",
+    name: "Money spent",
+    note: "What the agents report and what the machine costs, not your subscription",
+  },
+  { id: "minutes", name: "Time passed", note: "Pauses are not counted" },
+  { id: "runs", name: "Runs done", note: "A run is one change, tried and measured" },
+] as const
 
 function Amount({
   label,
@@ -114,7 +101,7 @@ function Amount({
         inputMode="decimal"
         aria-label={label}
         value={value}
-        style={{ width: `${Math.max(2, value.length) + 0.5}ch` }}
+        style={{ width: `${Math.max(1, value.length) + 0.2}ch` }}
         onChange={(event) => {
           const next = event.target.value.replaceAll(",", "")
           if (/^\d*\.?\d*$/.test(next)) onChange(next)
@@ -125,6 +112,7 @@ function Amount({
   )
 }
 
+/** Which limits hold, and the number of each. */
 export function LimitRules({
   draft,
   onChange,
@@ -132,60 +120,59 @@ export function LimitRules({
   readonly draft: Draft
   readonly onChange: (draft: Draft) => void
 }) {
-  const turn = (which: keyof Limits) => (on: boolean) =>
-    onChange({ ...draft, on: { ...draft.on, [which]: on } })
+  const { on } = draft
   return (
-    <div className="rules">
-      <Rule
-        name="The goal is reached"
-        note="The plan names the number"
-        on={draft.on.goal}
-        onChange={turn("goal")}
-      />
-      <Rule
-        name="Money"
-        note="What the agents report and what the machine costs, not your subscription"
-        on={draft.on.money}
-        onChange={turn("money")}
-      >
-        <Amount
-          label="Dollars"
-          before="$"
-          value={draft.money}
-          onChange={(money) => onChange({ ...draft, money })}
+    <>
+      <div className="line">
+        <span className="l">Stops when</span>
+        <ChooseMany
+          label="Stops when"
+          values={ways.filter(({ id }) => on[id]).map(({ id }) => id)}
+          empty="Only when you stop it"
+          options={ways}
+          onChange={(id, now) => onChange({ ...draft, on: { ...on, [id]: now } })}
         />
-      </Rule>
-      <Rule
-        name="Time"
-        note="Pauses are not counted"
-        on={draft.on.minutes}
-        onChange={turn("minutes")}
-      >
-        <Amount
-          label={draft.unit}
-          value={draft.time}
-          onChange={(time) => onChange({ ...draft, time })}
-        />
-        <Choose
-          label="Counted in"
-          value={draft.unit}
-          options={units}
-          onChange={(unit) => onChange({ ...draft, unit })}
-        />
-      </Rule>
-      <Rule
-        name="Number of runs"
-        note="A run is one change, tried and measured"
-        on={draft.on.runs}
-        onChange={turn("runs")}
-      >
-        <Amount
-          label="Runs"
-          value={draft.runs}
-          onChange={(runs) => onChange({ ...draft, runs })}
-        />
-      </Rule>
-    </div>
+      </div>
+      {on.money ? (
+        <div className="line">
+          <span className="l">Money</span>
+          <Amount
+            label="Dollars"
+            before="$"
+            value={draft.money}
+            onChange={(money) => onChange({ ...draft, money })}
+          />
+        </div>
+      ) : null}
+      {on.minutes ? (
+        <div className="line">
+          <span className="l">Time</span>
+          <span className="v">
+            <Amount
+              label={draft.unit}
+              value={draft.time}
+              onChange={(time) => onChange({ ...draft, time })}
+            />
+            <Choose
+              label="Counted in"
+              value={draft.unit}
+              options={units}
+              onChange={(unit) => onChange({ ...draft, unit })}
+            />
+          </span>
+        </div>
+      ) : null}
+      {on.runs ? (
+        <div className="line">
+          <span className="l">Runs</span>
+          <Amount
+            label="Runs"
+            value={draft.runs}
+            onChange={(runs) => onChange({ ...draft, runs })}
+          />
+        </div>
+      ) : null}
+    </>
   )
 }
 
