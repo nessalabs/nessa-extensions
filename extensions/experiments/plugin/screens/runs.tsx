@@ -15,8 +15,9 @@ import {
   type Run,
 } from "../view.ts"
 import { useWidth } from "./charts.tsx"
-import { Choose, Dot, Face, Icon, Pill, Progress, VerdictMark } from "./parts.tsx"
+import { Dot, Face, Icon, Pill, Progress, VerdictMark } from "./parts.tsx"
 import type { Go } from "./place.ts"
+import { Choose } from "./menu.tsx"
 
 type Show = "all" | "kept" | "others" | "open"
 type ColumnId =

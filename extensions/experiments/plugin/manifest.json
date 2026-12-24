@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "appId": "experiments",
-  "packageVersion": "0.5.2",
+  "packageVersion": "0.5.3",
   "entrypoint": "index.html",
   "icon": null,
   "requestedCapabilities": [

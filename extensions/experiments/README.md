@@ -93,7 +93,7 @@ plugin/           Experiments as a Nessa plugin, on the client Nessa gives the p
     overview.tsx, agents.tsx, runs.tsx, run.tsx   its tabs, one agent, one run, runs compared
     asks.tsx, limits.tsx                   questions to answer, and when it stops
     piece.tsx                              an agent's own HTML, in a frame inside this one
-    charts.tsx, art.tsx, parts.tsx, place.ts      what the screens are made of
+    charts.tsx, art.tsx, menu.tsx, parts.tsx, place.ts   what the screens are made of
   look.css        how all of it looks, in Nessa's own colours
   plugin-app.tsx  which screen is open
   main.tsx, index.html  the document the build inlines into one file
