@@ -16,7 +16,6 @@ import { draftOf, limitsIn, limitWords, LimitRules } from "./limits.tsx"
 import {
   Back,
   ChatIcon,
-  Choose,
   Confirm,
   Face,
   helperNames,
@@ -27,6 +26,7 @@ import {
 } from "./parts.tsx"
 
 import { choiceOf, pickedOf, useRentals, WherePicker } from "./where.tsx"
+import { Choose } from "./menu.tsx"
 
 const steps = ["Goal", "Agents", "Where and when", "Plan"] as const
 
@@ -422,8 +422,10 @@ function LimitsStep({
         onChange={setChoice}
       />
       <h2 className="next">When does it stop?</h2>
-      <LimitRules draft={draft} onChange={setDraft} />
-      <p className="sub small" role="status">
+      <div className="panel">
+        <LimitRules draft={draft} onChange={setDraft} />
+      </div>
+      <p className="sub small under" role="status">
         {limits === undefined
           ? "One of these is not a number yet."
           : words.length === 0
@@ -447,7 +449,12 @@ function LimitsStep({
         >
           Write the plan
         </button>
-        <span className="sub">{picked?.missing ?? ""}</span>
+        <span className="sub">
+          {picked?.missing ??
+            (picked?.place === undefined
+              ? ""
+              : "Nothing is rented until you approve the plan.")}
+        </span>
       </div>
     </div>
   )

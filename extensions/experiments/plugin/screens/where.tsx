@@ -1,5 +1,5 @@
 /** Where an experiment runs: this computer, a rented machine, or a GPU. */
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useId, useState } from "react"
 
 import {
   about,
@@ -23,7 +23,7 @@ import {
 } from "../machines.ts"
 import { failureText } from "../store.ts"
 import { duration } from "../words.ts"
-import { Choose } from "./parts.tsx"
+import { Choose } from "./menu.tsx"
 
 type Kind = Suggestion["where"]
 
@@ -232,6 +232,8 @@ export function WherePicker({
   readonly onChange: (choice: Choice) => void
 }) {
   const { rentals, trouble, again } = looked
+  const priceId = useId()
+  const [explained, setExplained] = useState(false)
   if (rentals === undefined)
     return trouble === undefined ? (
       <p className="sub" role="status">
@@ -316,16 +318,17 @@ export function WherePicker({
         />
       </div>
       {kind === "here" ? null : (
-        <div className="rent" key={kind}>
+        <div className="panel" key={kind}>
           {kind === "boat" && shape !== undefined ? (
-            <div className="rentrow">
+            <div className="line">
               <span className="l">Size</span>
               <Choose
                 label="Size"
                 value={shape.shape}
                 options={boats.map((each) => ({
                   id: each.shape,
-                  name: `${whatOf(each)}, ${hourly(each.rate)}`,
+                  name: whatOf(each),
+                  end: hourly(each.rate),
                 }))}
                 onChange={(boat) => set({ boat })}
               />
@@ -333,7 +336,7 @@ export function WherePicker({
           ) : null}
           {kind === "gpu" && model !== undefined ? (
             <>
-              <div className="rentrow">
+              <div className="line">
                 <span className="l">GPU</span>
                 <Choose
                   label="GPU"
@@ -377,14 +380,15 @@ export function WherePicker({
                 })}
               </div>
               {counts.length > 1 && shape !== undefined ? (
-                <div className="rentrow">
+                <div className="line">
                   <span className="l">Machine</span>
                   <Choose
                     label="Machine"
                     value={shape.shape}
                     options={counts.map((each) => ({
                       id: each.shape,
-                      name: `${whatOf(each)}, ${hourly(each.rate)}`,
+                      name: whatOf(each),
+                      end: hourly(each.rate),
                     }))}
                     onChange={(gpu) => set({ model, by: shape.cloud, gpu })}
                   />
@@ -392,7 +396,7 @@ export function WherePicker({
               ) : null}
             </>
           ) : null}
-          <div className="rentrow">
+          <div className="line">
             <span className="l">
               Give it back after
               <small>Or as soon as the experiment ends</small>
@@ -402,7 +406,7 @@ export function WherePicker({
                 inputMode="decimal"
                 aria-label="Hours to rent it for"
                 value={picked.hours}
-                style={{ width: `${Math.max(2, picked.hours.length) + 0.5}ch` }}
+                style={{ width: `${Math.max(1, picked.hours.length) + 0.2}ch` }}
                 onChange={(event) => {
                   if (/^\d*\.?\d*$/.test(event.target.value))
                     set({ hours: event.target.value })
@@ -411,14 +415,30 @@ export function WherePicker({
               hours
             </span>
           </div>
-          <div className="rentrow total">
+          <div className="line">
             <span className="l">At most</span>
-            <b className="num">
-              {cost === undefined || !Number.isFinite(cost)
-                ? "Price not known"
-                : about(cost)}
-            </b>
+            {cost === undefined || !Number.isFinite(cost) ? (
+              <b>Price not known</b>
+            ) : (
+              <button
+                type="button"
+                className="cost"
+                aria-expanded={explained}
+                aria-controls={priceId}
+                title="About this price"
+                onClick={() => setExplained(!explained)}
+              >
+                {about(cost)}
+              </button>
+            )}
           </div>
+          <p id={priceId} className="sub small" hidden={!explained || cost === undefined}>
+            An estimate from public prices
+            {rentals.checkedOn === undefined
+              ? ""
+              : `, checked ${dayWords(rentals.checkedOn)}`}
+            , before taxes. You pay the provider, not Nessa.
+          </p>
           {shape !== undefined && !rentals.connected.has(shape.cloud) ? (
             <p className="warn small">
               {shape.cloud === "boat"
@@ -441,14 +461,6 @@ export function WherePicker({
               early.
             </p>
           ) : null}
-          <p className="sub small">
-            * An estimate from public prices
-            {rentals.checkedOn === undefined
-              ? ""
-              : `, checked ${dayWords(rentals.checkedOn)}`}
-            , before taxes. You pay the provider, not Nessa. Nothing is rented until you
-            approve the plan.
-          </p>
         </div>
       )}
     </>

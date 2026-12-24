@@ -81,6 +81,11 @@ const pressed = async (name: string | RegExp) => {
   await act(async () => undefined)
 }
 
+const choose = (menu: string | RegExp, option: string) => {
+  fireEvent.click(screen.getByRole("combobox", { name: menu }))
+  fireEvent.click(screen.getByRole("option", { name: option }))
+}
+
 describe("the Experiments plugin", () => {
   it("opens an experiment, a run in it, and goes back the way it came", () => {
     show(storeOf({ about, plan, "runs/1": examples.run }))
@@ -157,8 +162,10 @@ describe("the Experiments plugin", () => {
     const boat = screen.getByRole("radio", { name: /Boat/ })
     expect(boat.getAttribute("aria-checked")).toBe("true")
     expect(boat.textContent).toContain("Suggested")
-    expect(screen.getByText("$0.50*")).toBeTruthy()
-    expect(screen.getByText(/checked December 23, 2026/)).toBeTruthy()
+    const details = screen.getByText(/checked December 23, 2026/)
+    expect(details.hidden).toBe(true)
+    await pressed("$0.50*")
+    expect(details.hidden).toBe(false)
     const write = () =>
       screen.getByRole<HTMLButtonElement>("button", { name: "Write the plan" })
     fireEvent.click(screen.getByRole("radio", { name: /A GPU/ }))
@@ -262,7 +269,7 @@ describe("the Experiments plugin", () => {
     expect(screen.getByRole("heading", { name: "Experiments" })).toBeTruthy()
   })
 
-  it("asks what the agents ask one at a time, and answers together", async () => {
+  it("asks what the agents ask, and answers together", async () => {
     const store = storeOf({
       about: { ...about, step: "team" },
       "questions/1": examples.question,
@@ -270,10 +277,10 @@ describe("the Experiments plugin", () => {
     })
     show(store)
     open()
-    fireEvent.click(screen.getByRole("radio", { name: "Both" }))
-    await pressed("Answer")
-    expect(store.answer).not.toHaveBeenCalled()
-    fireEvent.change(screen.getByLabelText("Your own answer"), {
+    const send = () => screen.getByRole<HTMLButtonElement>("button", { name: "Answer" })
+    expect(send().disabled).toBe(true)
+    choose(/^Answer:/, "Both")
+    fireEvent.change(screen.getByLabelText("Your own answer: Which phone?"), {
       target: { value: "An old one" },
     })
     await pressed("Answer")
@@ -281,6 +288,50 @@ describe("the Experiments plugin", () => {
       "Both",
       "An old one",
     ])
+  })
+
+  it("leaves what is not answered to the lead, and takes a person's own words", async () => {
+    const store = storeOf({
+      about: { ...about, step: "team" },
+      "questions/1": examples.question,
+      "questions/2": { text: "Which phone?" },
+    })
+    show(store)
+    open()
+    choose(/^Answer:/, "Something else")
+    fireEvent.change(
+      screen.getByLabelText(`Your own answer: ${examples.question.text}`),
+      { target: { value: "The third" } },
+    )
+    expect(screen.getByText(/decides what you leave empty/)).toBeTruthy()
+    await pressed("Answer")
+    await pressed("You decide")
+    expect(
+      store.answer.mock.calls.map(([, all]) => all.map((each) => each.text)),
+    ).toEqual([
+      ["The third", "You decide."],
+      ["You decide.", "You decide."],
+    ])
+  })
+
+  it("holds the limits chosen in one menu, with a number for each", async () => {
+    const store = storeOf({ about: { ...about, step: "limits" } })
+    show(store)
+    await pressed(/Raise the pass rate/)
+    const menu = screen.getByRole("combobox", { name: "Stops when" })
+    expect(menu.textContent).toBe("Goal reached, runs done")
+    fireEvent.keyDown(menu, { key: "ArrowDown" })
+    fireEvent.keyDown(menu, { key: "Enter" })
+    fireEvent.keyDown(menu, { key: "ArrowDown" })
+    fireEvent.keyDown(menu, { key: " " })
+    expect(screen.getAllByRole("option", { selected: true })).toHaveLength(2)
+    fireEvent.keyDown(menu, { key: "Escape" })
+    expect(screen.queryByRole("listbox")).toBeNull()
+    expect(menu.textContent).toBe("Money spent, runs done")
+    fireEvent.change(screen.getByLabelText("Dollars"), { target: { value: "5" } })
+    fireEvent.change(screen.getByLabelText("Runs"), { target: { value: "7" } })
+    await pressed("Write the plan")
+    expect(store.plan.mock.calls[0]?.[1]).toEqual({ money: 5, runs: 7 })
   })
 
   it("starts nothing before the plan is approved", async () => {

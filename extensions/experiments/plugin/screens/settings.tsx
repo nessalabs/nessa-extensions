@@ -3,7 +3,8 @@ import { useId, useState } from "react"
 
 import { bytesOf } from "../brief.ts"
 import { agents, maxInstructionBytes, type Settings } from "../settings.ts"
-import { Back, Choose, Trouble, useAction } from "./parts.tsx"
+import { Back, Trouble, useAction } from "./parts.tsx"
+import { Choose } from "./menu.tsx"
 
 export function SettingsScreen({
   settings,

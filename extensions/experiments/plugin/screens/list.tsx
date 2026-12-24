@@ -28,7 +28,8 @@ import {
 } from "../view.ts"
 import { Art } from "./art.tsx"
 import { Spark } from "./charts.tsx"
-import { Choose, Faces, Icon, Sign, type SignName } from "./parts.tsx"
+import { Faces, Icon, Sign, type SignName } from "./parts.tsx"
+import { Choose } from "./menu.tsx"
 
 /** Where it stands, for its card. */
 export function standing(experiment: Experiment): string {

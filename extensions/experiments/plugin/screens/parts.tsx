@@ -401,65 +401,6 @@ export function Say({
   )
 }
 
-/** A choice in the page's own look, over the browser's own menu. */
-export function Choose<Id extends string>({
-  label,
-  value,
-  options,
-  onChange,
-  id,
-}: {
-  readonly label?: string
-  readonly value: Id
-  readonly options: readonly { readonly id: Id; readonly name: string }[]
-  readonly onChange: (id: Id) => void
-  readonly id?: string
-}) {
-  return (
-    <span className="choose">
-      <select
-        {...(id === undefined ? {} : { id })}
-        {...(label === undefined ? {} : { "aria-label": label })}
-        value={value}
-        onChange={(event) => {
-          const chosen = options.find((each) => each.id === event.target.value)
-          if (chosen !== undefined) onChange(chosen.id)
-        }}
-      >
-        {options.map((each) => (
-          <option key={each.id} value={each.id}>
-            {each.name}
-          </option>
-        ))}
-      </select>
-      <Icon name="next" />
-    </span>
-  )
-}
-
-export function Switch({
-  label,
-  on,
-  onChange,
-}: {
-  readonly label: string
-  readonly on: boolean
-  readonly onChange: (on: boolean) => void
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      className="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={() => onChange(!on)}
-    >
-      <i />
-    </button>
-  )
-}
-
 /** Says what is about to be lost or paid, and asks. */
 export function Confirm({
   title,
