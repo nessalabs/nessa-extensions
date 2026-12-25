@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
   "appId": "experiments",
-  "packageVersion": "0.5.3",
+  "packageVersion": "0.7.1",
   "entrypoint": "index.html",
   "icon": null,
   "requestedCapabilities": [
     "records.change",
-    "chats.change",
-    "workspace.change",
+    "sessions.change",
+    "window.change",
     "compute.change.everywhere"
   ],
   "views": [

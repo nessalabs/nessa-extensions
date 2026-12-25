@@ -1,6 +1,6 @@
 /**
  * The plugin's records as the page holds them: a copy that Nessa's
- * `record.list` pages keep current. Pure; `store.ts` asks for the pages.
+ * `records.list` pages keep current. Pure; `store.ts` asks for the pages.
  *
  * | Event | Result |
  * | --- | --- |
@@ -24,10 +24,10 @@ export interface Cursor {
   readonly deletions: number
 }
 
-/** What `record.list` answers. */
+/** What `records.list` answers. */
 export interface RecordPage {
   readonly records: readonly HeldRecord[]
-  readonly cursor: Cursor
+  readonly place: Cursor
   readonly more: boolean
   readonly restarted: boolean
 }
@@ -54,7 +54,7 @@ export function received(mirror: Mirror, page: RecordPage): Mirror {
   const fresh = page.restarted || mirror.cursor === undefined
   const base = fresh ? undefined : (mirror.arriving ?? mirror.shown)
   if (!fresh && !page.more && mirror.arriving === undefined && page.records.length === 0)
-    return { ...mirror, cursor: page.cursor }
+    return { ...mirror, cursor: page.place }
   const next = new Map(base)
   for (const record of page.records) {
     const held = next.get(record.key)
@@ -62,8 +62,8 @@ export function received(mirror: Mirror, page: RecordPage): Mirror {
       next.set(record.key, record)
   }
   return page.more
-    ? { shown: mirror.shown, arriving: next, cursor: page.cursor }
-    : { shown: next, arriving: undefined, cursor: page.cursor }
+    ? { shown: mirror.shown, arriving: next, cursor: page.place }
+    : { shown: next, arriving: undefined, cursor: page.place }
 }
 
 /**
@@ -85,12 +85,12 @@ function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
 
 /** `answer` as a page, or nothing when it is not one. */
 export function recordPage(answer: unknown): RecordPage | undefined {
-  if (!isObject(answer) || !Array.isArray(answer.records) || !isObject(answer.cursor))
+  if (!isObject(answer) || !Array.isArray(answer.items) || !isObject(answer.place))
     return undefined
-  const { revision, deletions } = answer.cursor
+  const { revision, deletions } = answer.place
   if (typeof revision !== "number" || typeof deletions !== "number") return undefined
   const records: HeldRecord[] = []
-  for (const each of answer.records as readonly unknown[]) {
+  for (const each of answer.items as readonly unknown[]) {
     if (
       !isObject(each) ||
       typeof each.key !== "string" ||
@@ -108,12 +108,12 @@ export function recordPage(answer: unknown): RecordPage | undefined {
       key: each.key,
       value,
       revision: each.revision,
-      ...(typeof each.conversationId === "string" ? { chat: each.conversationId } : {}),
+      ...(typeof each.sessionId === "string" ? { chat: each.sessionId } : {}),
     })
   }
   return {
     records,
-    cursor: { revision, deletions },
+    place: { revision, deletions },
     more: answer.more === true,
     restarted: answer.restarted === true,
   }

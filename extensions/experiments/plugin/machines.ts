@@ -109,7 +109,7 @@ export const noRentals: Rentals = {
 }
 
 const accounts = z.object({
-  accounts: z.array(
+  items: z.array(
     z.object({
       cloud: z.string(),
       connected: z.boolean(),
@@ -119,7 +119,7 @@ const accounts = z.object({
 })
 const prices = z.object({
   checkedOn: z.string().optional(),
-  prices: z.array(
+  items: z.array(
     z.object({
       cloud: z.string(),
       shape: z.string(),
@@ -132,7 +132,7 @@ const prices = z.object({
   ),
 })
 const offers = z.object({
-  offers: z.array(
+  items: z.array(
     z.object({
       shape: z.string(),
       gpu: z.string().optional(),
@@ -154,12 +154,12 @@ export function rentalsOf(
   listed: unknown,
   offered: ReadonlyMap<Cloud, unknown>,
 ): Rentals {
-  const held = accounts.safeParse(account).data?.accounts ?? []
+  const held = accounts.safeParse(account).data?.items ?? []
   const having = (test: (each: (typeof held)[number]) => boolean) =>
     new Set(held.filter(test).flatMap((each) => known(each.cloud) ?? []))
   const list = prices.safeParse(listed).data
   const shapes = new Map<string, Shape>()
-  for (const each of list?.prices ?? []) {
+  for (const each of list?.items ?? []) {
     const by = known(each.cloud)
     if (by === undefined) continue
     shapes.set(`${by} ${each.shape}`, {
@@ -174,7 +174,7 @@ export function rentalsOf(
     })
   }
   for (const [by, answer] of offered) {
-    const read = offers.safeParse(answer).data?.offers
+    const read = offers.safeParse(answer).data?.items
     if (read === undefined) continue
     const now = new Set(read.map((each) => each.shape))
     for (const [key, each] of shapes)
@@ -320,11 +320,11 @@ export const isLive = (held: Machine | undefined, now: number): held is Machine 
 export const groupOf = (id: string, number: number) => `xp-${id}-${number}`
 export const isGroupOf = (id: string, group: string) => group.startsWith(`xp-${id}-`)
 
-const groups = z.object({ groups: z.array(z.object({ group: z.string() })) })
+const groups = z.object({ items: z.array(z.object({ group: z.string() })) })
 
 /** The names of an experiment's machines among all that Nessa lists. */
 export const groupsOf = (id: string, listed: unknown): readonly string[] =>
-  (groups.safeParse(listed).data?.groups ?? [])
+  (groups.safeParse(listed).data?.items ?? [])
     .map((each) => each.group)
     .filter((group) => isGroupOf(id, group))
 

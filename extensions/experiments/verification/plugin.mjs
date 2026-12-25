@@ -49,30 +49,28 @@ function client() {
     },
     open: (what) => ask("nessa/open", what),
     client: {
-      compute: {
-        accounts: () => call("compute.accounts")({}),
-        prices: () => call("compute.prices")({}),
-        offers: call("compute.offers"),
-        group: call("compute.group"),
-        groups: call("compute.groups"),
-        start: call("compute.start"),
-        stop: call("compute.stop"),
+      machines: {
+        listComputeAccounts: () => call("compute.accounts")({}),
+        listComputePrices: () => call("compute.prices")({}),
+        listComputeOffers: call("compute.offers"),
+        getComputeGroup: call("compute.group"),
+        listComputeGroups: call("compute.groups"),
+        startComputeGroup: call("compute.start"),
+        stopComputeGroup: call("compute.stop"),
       },
-      appRecords: {
-        list: call("record.list"),
-        read: call("record.read"),
-        write: call("record.write"),
+      records: {
+        list: call("records.list"),
+        get: call("record.read"),
+        set: call("record.write"),
         delete: call("record.delete"),
       },
-      conversation: {
-        list: call("conversation.list"),
-        read: (conversationId) => call("conversation.read")({ conversationId }),
+      sessions: {
+        list: call("sessions.list"),
+        get: call("sessions.get"),
+        create: call("sessions.create"),
+        send: (params, options) => call("sessions.send")({ ...params, ...options }),
+        stopTurn: call("turns.stop"),
       },
-      stopThread: (conversationId, turn) =>
-        call("conversation.stop")({ conversationId, ...turn }),
-      createThread: call("conversation.create"),
-      sendMessage: (conversationId, text, ids) =>
-        call("conversation.send")({ conversationId, text, ...ids }),
     },
   }
 }
@@ -82,9 +80,9 @@ function host({ html, examples, client }) {
   const held = new Map()
   let revision = 0
   let deletions = 0
-  const write = (key, value, conversationId) => {
+  const write = (key, value, sessionId) => {
     revision += 1
-    held.set(key, { key, json: JSON.stringify(value), revision, conversationId })
+    held.set(key, { key, json: JSON.stringify(value), revision, sessionId })
     return { revision }
   }
   const turns = new Map()
@@ -126,16 +124,16 @@ function host({ html, examples, client }) {
   const running = { ready: true, machines: [{ state: "running" }] }
   const answers = {
     "compute.accounts": () => ({
-      accounts: [{ cloud: "boat", connected: true, endsMachinesItself: true }],
+      items: [{ cloud: "boat", connected: true, endsMachinesItself: true }],
     }),
     "compute.prices": () => ({
       checkedOn: "2026-01-05",
-      prices: [
+      items: [
         { cloud: "boat", shape: "default", gpus: 0, cpus: 4, microsPerHour: 50_000 },
       ],
     }),
     "compute.offers": () => ({
-      offers: [{ shape: "default", gpus: 0, centsPerHour: 5 }],
+      items: [{ shape: "default", gpus: 0, centsPerHour: 5 }],
     }),
     "compute.group": ({ group }) => {
       if (!machines.has(group)) throw new Error("compute_not_found")
@@ -149,19 +147,19 @@ function host({ html, examples, client }) {
       if (!machines.delete(group)) throw new Error("compute_not_found")
       return {}
     },
-    "record.list": ({ after }) => {
+    "records.list": ({ after }) => {
       const restarted = after !== undefined && after.deletions !== deletions
       const from = after === undefined || restarted ? 0 : after.revision
       return {
-        records: [...held.values()].filter((each) => each.revision > from),
-        cursor: { revision, deletions },
+        items: [...held.values()].filter((each) => each.revision > from),
+        place: { revision, deletions },
         more: false,
         restarted,
       }
     },
     "record.write": ({ key, json, ifRevision }) => {
       if (ifRevision !== undefined && ifRevision !== (held.get(key)?.revision ?? 0))
-        throw new Error("app_record_conflict")
+        throw new Error("revision_moved")
       return write(key, JSON.parse(json))
     },
     "record.read": ({ key }) => ({ record: held.get(key) }),
@@ -170,24 +168,22 @@ function host({ html, examples, client }) {
       if (deleted) deletions += 1
       return { deleted }
     },
-    "conversation.create": () => ({}),
-    "conversation.list": () => ({
-      conversations: [...turns].map(([conversationId, running]) => ({
-        conversationId,
+    "sessions.create": () => ({}),
+    "sessions.list": () => ({
+      items: [...turns].map(([sessionId, running]) => ({
+        sessionId,
         running,
       })),
     }),
-    "conversation.read": ({ conversationId }) => ({
-      messages: turns.get(conversationId)
-        ? [{ executionId: "now", status: "running" }]
-        : [],
+    "sessions.get": ({ sessionId }) => ({
+      messages: turns.get(sessionId) ? [{ turnId: "now", status: "running" }] : [],
     }),
-    "conversation.stop": ({ conversationId }) => {
-      turns.set(conversationId, false)
+    "turns.stop": ({ sessionId }) => {
+      turns.set(sessionId, false)
       return {}
     },
-    "conversation.send": ({ conversationId, text }) => {
-      agent(conversationId, text)
+    "sessions.send": ({ sessionId, text }) => {
+      agent(sessionId, text)
       return {}
     },
   }
@@ -301,9 +297,9 @@ try {
     await press("Chat")
     await window.waitForFunction(
       () =>
-        globalThis.opened?.kind === "chat" &&
+        globalThis.opened?.kind === "session" &&
         [...globalThis.held.values()].some(
-          ({ json }) => JSON.parse(json).chat === globalThis.opened.conversationId,
+          ({ json }) => JSON.parse(json).chat === globalThis.opened.sessionId,
         ),
     )
     await app.getByText("1 thing an agent wrote can't be shown").click()

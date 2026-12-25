@@ -7,7 +7,7 @@ const page = (
   rest: Partial<RecordPage> = {},
 ): RecordPage => ({
   records: keys.map(([key, revision]) => ({ key, value: revision, revision })),
-  cursor: { revision: keys.at(-1)?.[1] ?? 0, deletions: 0 },
+  place: { revision: keys.at(-1)?.[1] ?? 0, deletions: 0 },
   more: false,
   restarted: false,
   ...rest,
@@ -76,13 +76,13 @@ describe("the records the page holds", () => {
   })
 
   it("reads an answer only when it is a page of JSON values", () => {
-    const cursor = { revision: 1, deletions: 0 }
-    const record = { key: "a", json: '{"x":1}', revision: 1, conversationId: "c" }
+    const place = { revision: 1, deletions: 0 }
+    const record = { key: "a", json: '{"x":1}', revision: 1, sessionId: "c" }
     expect(
-      recordPage({ records: [record], cursor, more: false, restarted: false })?.records,
+      recordPage({ items: [record], place, more: false, restarted: false })?.records,
     ).toEqual([{ key: "a", value: { x: 1 }, revision: 1, chat: "c" }])
-    expect(recordPage({ records: [{ ...record, json: "{" }], cursor })).toBeUndefined()
-    expect(recordPage({ records: [record] })).toBeUndefined()
+    expect(recordPage({ items: [{ ...record, json: "{" }], place })).toBeUndefined()
+    expect(recordPage({ items: [record] })).toBeUndefined()
     expect(recordPage(null)).toBeUndefined()
   })
 })

@@ -6,15 +6,15 @@ function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
 }
 
 /**
- * What `conversation.list` answers, by chat, or nothing when it is not that.
+ * What `sessions.list` answers, by chat, or nothing when it is not that.
  * A list that left some out says nothing about those: they stay as in `held`.
  */
 export function chatsListed(answer: unknown, held?: Chats): Chats | undefined {
-  if (!isObject(answer) || !Array.isArray(answer.conversations)) return undefined
+  if (!isObject(answer) || !Array.isArray(answer.items)) return undefined
   const chats = new Map<string, Chat>(answer.complete === false ? held : undefined)
-  for (const each of answer.conversations as readonly unknown[]) {
-    if (!isObject(each) || typeof each.conversationId !== "string") continue
-    chats.set(each.conversationId, {
+  for (const each of answer.items as readonly unknown[]) {
+    if (!isObject(each) || typeof each.sessionId !== "string") continue
+    chats.set(each.sessionId, {
       running: each.running === true,
       waiting:
         isObject(each.ask) ||
@@ -30,15 +30,15 @@ export function unclaimed(
   known: ReadonlySet<string>,
   before: number,
 ): readonly string[] {
-  if (!isObject(answer) || !Array.isArray(answer.conversations)) return []
-  return (answer.conversations as readonly unknown[]).flatMap((each) =>
+  if (!isObject(answer) || !Array.isArray(answer.items)) return []
+  return (answer.items as readonly unknown[]).flatMap((each) =>
     isObject(each) &&
     each.running === true &&
-    typeof each.conversationId === "string" &&
-    !known.has(each.conversationId) &&
+    typeof each.sessionId === "string" &&
+    !known.has(each.sessionId) &&
     typeof each.createdAtMs === "number" &&
     each.createdAtMs < before
-      ? [each.conversationId]
+      ? [each.sessionId]
       : [],
   )
 }
@@ -53,26 +53,26 @@ export function same(one: Chats, other: Chats | undefined): boolean {
   )
 }
 
-/** Whether a chat, as `conversation.read` answers it, has the turn `executionId`. */
-export function hasTurn(answer: unknown, executionId: string): boolean {
+/** Whether a chat, as `sessions.get` answers it, has the turn `turnId`. */
+export function hasTurn(answer: unknown, turnId: string): boolean {
   const view = isObject(answer) && isObject(answer.view) ? answer.view : answer
   return (
     isObject(view) &&
     Array.isArray(view.messages) &&
     (view.messages as readonly unknown[]).some(
-      (each) => isObject(each) && each.executionId === executionId,
+      (each) => isObject(each) && each.turnId === turnId,
     )
   )
 }
 
-/** The turns of a chat, as `conversation.read` answers it, that have not ended. Queued ones go first. */
+/** The turns of a chat, as `sessions.get` answers it, that have not ended. Queued ones go first. */
 export function openTurns(answer: unknown): readonly string[] {
   const view = isObject(answer) && isObject(answer.view) ? answer.view : answer
   if (!isObject(view) || !Array.isArray(view.messages)) return []
   const turns = (status: string) =>
     (view.messages as readonly unknown[]).flatMap((each) =>
-      isObject(each) && each.status === status && typeof each.executionId === "string"
-        ? [each.executionId]
+      isObject(each) && each.status === status && typeof each.turnId === "string"
+        ? [each.turnId]
         : [],
     )
   return [...turns("queued"), ...turns("running")]

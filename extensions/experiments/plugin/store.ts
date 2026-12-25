@@ -49,7 +49,7 @@ import {
   suggesting,
 } from "./brief.ts"
 import { chatsListed, hasTurn, openTurns, same, unclaimed } from "./chats.ts"
-import { refusalText, type Nessa } from "./host.ts"
+import { computeOf, refusalText, type Nessa } from "./host.ts"
 import {
   clouds,
   costSoFar,
@@ -220,14 +220,14 @@ const restingFor = 20_000
 /** What stopping a turn answers when the turn had ended. */
 const over = new Set([
   "not_found",
-  "conversation_not_found",
-  "conversation_deleted",
+  "session_not_found",
+  "session_deleted",
   "stale_execution",
   "execution_not_active",
 ])
 
 /** What asking for a chat answers when it was deleted, or never made. */
-const gone = new Set(["not_found", "conversation_not_found", "conversation_deleted"])
+const gone = new Set(["not_found", "session_not_found", "session_deleted"])
 
 const refusedWith = (cause: unknown, codes: ReadonlySet<string>) =>
   cause instanceof Failed && codes.has(cause.code ?? "")
@@ -235,13 +235,13 @@ const refusedWith = (cause: unknown, codes: ReadonlySet<string>) =>
 const unstopped = "Its machine could not be stopped yet."
 
 /** What a write answers when another window wrote first. */
-const changed = new Set(["app_record_conflict"])
+const changed = new Set(["revision_moved"])
 
 /** Why no machine can be running for this page: nothing to rent with, or never let to. */
 const noMachines = new Set([
   "compute_not_configured",
   "compute_not_connected",
-  "forbidden",
+  "not_allowed",
 ])
 
 /** What says that nothing was started: anything that may have been left is told by another code. */
@@ -268,7 +268,7 @@ export function titleOf(goal: string): string {
 const tooLong = "This is too long to send. Say it in fewer words."
 
 export function experimentStore(nessa: Nessa, timing: Timing): Store {
-  const { appRecords: records } = nessa.client
+  const { records, sessions } = nessa.client
   let project: string | undefined
   nessa.onContext((context) => {
     project = context.projectId
@@ -385,7 +385,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
 
   const write = async (key: string, value: unknown, ifRevision?: number) => {
     const { revision } = await inWords(
-      records.write({
+      records.set({
         key,
         json: JSON.stringify(value),
         ...(ifRevision === undefined ? {} : { ifRevision }),
@@ -401,10 +401,15 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     chat: string,
     text: string,
     requestId = timing.newId(),
-    executionId = timing.newId(),
+    turnId = timing.newId(),
   ) => {
     if (bytesOf(text) > maxMessageBytes) throw new Failed(tooLong)
-    await inWords(nessa.client.sendMessage(chat, text, { requestId, executionId }))
+    await inWords(
+      sessions.send(
+        { sessionId: chat, turnId, text, attachments: [], files: [] },
+        { requestId },
+      ),
+    )
     told.set(chat, timing.now())
     // It is at work from here on; Nessa's list says so a moment later.
     looked = timing.now()
@@ -441,7 +446,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
 
   /** Stops what a message woke when the experiment was paused or ended meanwhile. */
   const hushed = async (id: string, chat: string) => {
-    const read = await inWords(records.read({ key: `${root}${id}/about` }))
+    const read = await inWords(records.get({ key: `${root}${id}/about` }))
     if (read.record === undefined) return stopChat(chat)
     const now = aboutRead(read.record)
     if (now === undefined) return
@@ -467,8 +472,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       await send(chat, text, ids.send, ids.execution)
     } catch (cause) {
       if (!refusedWith(cause, new Set(["submission_unresolved"]))) throw cause
-      if (hasTurn(await inWords(nessa.client.conversation.read(chat)), ids.execution))
-        return
+      if (hasTurn(await inWords(sessions.get({ sessionId: chat })), ids.execution)) return
       const fresh = { send: timing.newId(), execution: timing.newId() }
       await renew(fresh)
       await send(chat, text, fresh.send, fresh.execution)
@@ -576,20 +580,20 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     revision: number,
     settings: Settings,
   ) => {
-    const channelId = project
-    if (channelId === undefined) throw new Failed("Experiments isn't set up yet.")
+    const projectId = project
+    if (projectId === undefined) throw new Failed("Experiments isn't set up yet.")
     const text = opening(id, about, settings.instructions)
     if (bytesOf(text) > maxMessageBytes) throw new Failed(tooLong)
     await inWords(
-      nessa.client.createThread({
-        conversationId: about.chat,
-        channelId,
+      sessions.create({
+        sessionId: about.chat,
+        projectId,
         approvalMode: "auto",
         ...(about.agent === undefined ? {} : { agent: about.agent }),
         ...(about.model === undefined ? {} : { model: about.model }),
       }),
     )
-    const read = await inWords(records.read({ key: `${root}${id}/about` }))
+    const read = await inWords(records.get({ key: `${root}${id}/about` }))
     if (read.record === undefined) throw new Failed("This experiment was deleted.")
     let made = about
     let at = revision
@@ -601,13 +605,13 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     } catch (cause) {
       // The same ids with other words: the first message did arrive, and only
       // its answer was lost before the settings changed.
-      if (!(cause instanceof Failed && cause.code === "submission_conflict")) throw cause
+      if (!(cause instanceof Failed && cause.code === "request_reused")) throw cause
     }
     try {
       await write(`${root}${id}/about`, { ...made, started: true }, at)
     } catch (cause) {
       // Deleted, or started from another window, since it was read.
-      if (!(cause instanceof Failed && cause.code === "app_record_conflict")) throw cause
+      if (!(cause instanceof Failed && cause.code === "revision_moved")) throw cause
     }
   }
 
@@ -618,12 +622,12 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     )
     if (!under || watching === 0 || timing.now() - looked < chatsEvery) return
     looked = timing.now()
-    const chats = chatsListed(await nessa.client.conversation.list(), shown.chats)
+    const chats = chatsListed(await sessions.list(), shown.chats)
     if (chats !== undefined && !same(chats, shown.chats)) show({ chats })
   }
 
   const compute = () => {
-    const held = nessa.client.compute
+    const held = computeOf(nessa)
     if (held === undefined) throw new Failed("This Nessa can't rent machines.")
     return held
   }
@@ -646,7 +650,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       if (broken || !isLive(machine, now)) continue
       const before = shown.machines.get(machine.group)
       try {
-        next.set(machine.group, stateOf(await compute().group(machine)))
+        next.set(machine.group, stateOf(await compute().getComputeGroup(machine)))
       } catch (cause) {
         const missing = nessa.refusal(cause) === "compute_not_found"
         const state = missing && now - machine.from > listedWithin ? "gone" : before
@@ -677,7 +681,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     let none: boolean
     try {
       const answer = await inWords(
-        compute().stop({ cloud: held.cloud, group: held.group }),
+        compute().stopComputeGroup({ cloud: held.cloud, group: held.group }),
       )
       none = machineStop.safeParse(answer).data?.stopped === 0
     } catch (cause) {
@@ -754,7 +758,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       let group: unknown
       try {
         group = await inWords(
-          compute().start({
+          compute().startComputeGroup({
             cloud: machine.cloud,
             group: machine.group,
             size: 1,
@@ -778,7 +782,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
 
   /** Whether agents were set to work on this machine, as far as can be read. */
   const worksOn = async (id: string, { group }: Machine) => {
-    const read = await records.read({ key: `${root}${id}/about` }).catch(() => undefined)
+    const read = await records.get({ key: `${root}${id}/about` }).catch(() => undefined)
     const now = aboutRead(read?.record)
     if (now?.machine?.group !== group) return false
     return (
@@ -834,11 +838,9 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
 
   /** Stops every turn that runs or waits in `chat`. */
   const stopChat = async (chat: string) => {
-    for (const executionId of openTurns(
-      await inWords(nessa.client.conversation.read(chat)),
-    ))
+    for (const turnId of openTurns(await inWords(sessions.get({ sessionId: chat }))))
       try {
-        await inWords(nessa.client.stopThread(chat, { executionId }))
+        await inWords(sessions.stopTurn({ sessionId: chat, turnId }))
       } catch (cause) {
         // It ended by itself in between.
         if (!refusedWith(cause, over)) throw cause
@@ -872,7 +874,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     let unsure = false
     /** Stops the helpers nothing names; answers whether one is too new to tell whose it is. */
     const rest = async () => {
-      const answer = await inWords(nessa.client.conversation.list())
+      const answer = await inWords(sessions.list())
       const all = entries(mirror.shown ?? new Map())
       const known = new Set([entry, ...all].flatMap(chatsOf))
       const others = unclaimed(answer, known, Infinity)
@@ -966,19 +968,19 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
 
   /** Stops every machine an experiment may still have, also when its record can't be read. */
   const stopMachinesOf = async (entry: Entry) => {
-    const { record } = await inWords(records.read({ key: `${root}${entry.id}/about` }))
+    const { record } = await inWords(records.get({ key: `${root}${entry.id}/about` }))
     const about = aboutRead(record)
     const revision = z.object({ revision: z.number() }).safeParse(record).data?.revision
     const machine = machineOf(entry.id, record) ?? entry.about.machine
     if (!entry.broken && about !== undefined && revision !== undefined)
       await drop({ id: entry.id, about, revision })
     else if (isOwed(machine)) await stopMachine(machine)
-    if (!entry.broken || nessa.client.compute === undefined) return
-    const { compute: held } = nessa.client
+    const held = computeOf(nessa)
+    if (!entry.broken || held === undefined) return
     for (const cloud of clouds) {
       let listed: unknown
       try {
-        listed = await inWords(held.groups({ cloud }))
+        listed = await inWords(held.listComputeGroups({ cloud }))
       } catch (cause) {
         if (refusedWith(cause, noMachines)) continue
         throw cause
@@ -1030,7 +1032,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
           await alone(entry, act)
         } catch (cause) {
           // Another window did it: the next read shows what it did.
-          if (cause instanceof Failed && cause.code === "app_record_conflict") return
+          if (cause instanceof Failed && cause.code === "revision_moved") return
           stick(id, `${failed} ${failureText(cause)}`)
         }
       }
@@ -1161,21 +1163,21 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       await keepAbout(entry, { ...entry.about, step })
     },
     rentals: async () => {
-      const { compute: held } = nessa.client
+      const held = computeOf(nessa)
       if (held === undefined) return noRentals
       let account: unknown
       try {
-        account = await inWords(held.accounts())
+        account = await inWords(held.listComputeAccounts())
       } catch (cause) {
-        if (refusedWith(cause, new Set(["forbidden"]))) return noRentals
+        if (refusedWith(cause, new Set(["not_allowed"]))) return noRentals
         throw cause
       }
       // Without the list nothing has a price, and all else works.
-      const list = await held.prices().catch(() => undefined)
+      const list = await held.listComputePrices().catch(() => undefined)
       const offered = new Map<Cloud, unknown>()
       for (const by of rentalsOf(account, undefined, offered).connected)
         try {
-          offered.set(by, await held.offers({ cloud: by }))
+          offered.set(by, await held.listComputeOffers({ cloud: by }))
         } catch {
           // The public list says what there is instead.
         }
@@ -1282,7 +1284,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
         const unheard =
           start !== undefined &&
           !hasTurn(
-            await inWords(nessa.client.conversation.read(start.chat)),
+            await inWords(sessions.get({ sessionId: start.chat })),
             start.execution,
           )
         const kept = renews ? await rent(asked) : asked
@@ -1303,7 +1305,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       }),
     openChat: async (chat) => {
       try {
-        await inWords(nessa.open({ kind: "chat", conversationId: chat }))
+        await inWords(nessa.open({ kind: "session", sessionId: chat }))
       } catch (cause) {
         throw refusedWith(cause, gone)
           ? new Failed(
