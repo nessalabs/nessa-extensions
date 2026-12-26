@@ -110,6 +110,10 @@ function Menu<Id extends string>({
         aria-expanded={open}
         aria-controls={`${own}-list`}
         {...(open ? { "aria-activedescendant": `${own}-${at}` } : {})}
+        // Safari takes the focus away here, which would close the menu for the click to open again.
+        onMouseDown={(event) => {
+          if (open) event.preventDefault()
+        }}
         onClick={() => (open ? setAt(undefined) : show())}
         onKeyDown={onKeyDown}
         onBlur={() => setAt(undefined)}

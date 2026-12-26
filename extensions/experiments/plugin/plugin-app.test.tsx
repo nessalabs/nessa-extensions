@@ -116,6 +116,22 @@ describe("the Experiments plugin", () => {
     expect(screen.getByRole("button", { name: /Raise the pass rate/ })).toBeTruthy()
   })
 
+  it("closes a menu that is pressed again, also where a press takes the focus away", () => {
+    show(storeOf({ about }))
+    press("Settings")
+    const menu = screen.getByRole("combobox", { name: "Led by" })
+    const pressAsSafari = () => {
+      if (fireEvent.mouseDown(menu)) act(() => menu.blur())
+      fireEvent.click(menu)
+    }
+    pressAsSafari()
+    expect(screen.getByRole("listbox")).toBeTruthy()
+    pressAsSafari()
+    expect(screen.queryByRole("listbox")).toBeNull()
+    pressAsSafari()
+    expect(screen.getByRole("listbox")).toBeTruthy()
+  })
+
   it("shows cards or a list, and keeps the choice with the settings", async () => {
     const store = storeOf({ about })
     store.save.mockRejectedValueOnce(new Failed("Nessa is busy."))

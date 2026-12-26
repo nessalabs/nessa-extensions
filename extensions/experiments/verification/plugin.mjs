@@ -1,7 +1,8 @@
 /**
  * node extensions/experiments/verification/plugin.mjs [--browser chromium|webkit]
  *
- * Node 24, after pnpm build. Drives the built plugin page in a frame sandboxed as Nessa's is: settings, an experiment from its
+ * Node 24, after pnpm build. Drives the built plugin page in a frame sandboxed as Nessa's is: settings, a menu
+ * pressed again to close it, an experiment from its
  * goal to a run it kept, with a question answered and the plan approved on the
  * way, a machine rented and given back, a record repaired, a piece drawn in its own frame, stopping, and
  * deleting it. The host here answers from memory and plays the agent, and
@@ -262,6 +263,12 @@ try {
     if (look.mode !== "dark" || look.background !== "rgb(1, 2, 3)")
       throw new Error(`Nessa's look is not the page's: ${JSON.stringify(look)}`)
     await press("Settings")
+    const leads = app.getByRole("combobox", { name: "Led by" })
+    for (const open of ["true", "false", "true", "false"]) {
+      await leads.click()
+      const is = await leads.getAttribute("aria-expanded")
+      if (is !== open) throw new Error(`The menu's open state is ${is}, not ${open}.`)
+    }
     await app.getByLabel("Told to every new experiment").fill("Never push to main.")
     await press("Save")
     await app.getByText("Saved").waitFor()
