@@ -208,6 +208,11 @@ function WherePanel({
         picked={picked}
         asked={asked}
         reading={reading}
+        held={value}
+        onHere={() => {
+          setChoice({ kind: "here" })
+          onChange(undefined)
+        }}
         onChange={(next) => {
           setChoice(next)
           if (rentals === undefined) return

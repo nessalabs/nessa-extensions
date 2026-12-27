@@ -4507,3 +4507,16 @@ svg.chart:focus-visible {
 .lanes {
   margin: 0 0 12px;
 }
+
+/* A rented computer kept from before, where none can be rented now */
+.held2 {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 6px 4px 8px;
+}
+.held2 .btn {
+  flex: none;
+  width: auto;
+  white-space: nowrap;
+}

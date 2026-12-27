@@ -569,6 +569,19 @@ describe("the Experiments plugin", () => {
     expect(store.approve).toHaveBeenCalledOnce()
   })
 
+  it("goes back to this computer when renting is no longer allowed", async () => {
+    const { plan: numbers, document } = planned
+    const rented = { ...planned.about, place: boat }
+    const store = storeOf({ about: rented, plan: numbers, document }, undefined, resting)
+    show(store, "x1")
+    await pressed("Where it runs: On a rented computer")
+    expect(screen.queryByText(/It runs on this computer/)).toBeNull()
+    await pressed("Use this computer")
+    await pressed("Start experiment")
+    expect(store.choose.mock.lastCall?.[1]).toEqual({ place: null })
+    expect(store.approve.mock.lastCall?.[1].place).toBeUndefined()
+  })
+
   it("says that starting rents a machine", () => {
     const { plan: numbers, document } = planned
     const rented = { ...planned.about, place: boat }

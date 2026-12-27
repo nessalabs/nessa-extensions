@@ -215,13 +215,33 @@ function Option({
 const from = (shape: Shape | undefined) =>
   shape?.rate === undefined ? "Price not known" : `From ${hourly(shape.rate)}`
 
+/** One that is to run on a machine nobody can choose here now, and the way out of it. */
+function StillRented({
+  place,
+  onHere,
+}: {
+  readonly place: Place
+  readonly onHere: () => void
+}) {
+  return (
+    <div className="held2">
+      <p>It is set to rent {place.what}.</p>
+      <button type="button" className="btn soft" onClick={onHere}>
+        Use this computer
+      </button>
+    </div>
+  )
+}
+
 export function WherePicker({
   looked,
   choice,
   picked,
   asked,
   reading,
+  held,
   onChange,
+  onHere,
 }: {
   readonly looked: Looked
   readonly choice: Choice
@@ -230,7 +250,10 @@ export function WherePicker({
   readonly asked: Suggestion | undefined
   /** The lead may still suggest something. */
   readonly reading: boolean
+  /** What is kept for it now, which can be a machine that can't be rented any more. */
+  readonly held: Place | undefined
   readonly onChange: (choice: Choice) => void
+  readonly onHere: () => void
 }) {
   const { rentals, trouble, again } = looked
   const priceId = useId()
@@ -245,21 +268,26 @@ export function WherePicker({
         <p className="trouble" role="alert">
           {trouble}
         </p>
-        <p className="sub">
-          It runs on this computer unless you{" "}
-          <button type="button" className="link" onClick={again}>
-            look again
-          </button>
-          .
-        </p>
+        {held === undefined ? (
+          <p className="sub">It runs on this computer.</p>
+        ) : (
+          <StillRented place={held} onHere={onHere} />
+        )}
+        <button type="button" className="link" onClick={again}>
+          Look again
+        </button>
       </>
     )
   if (!rentals.allowed)
     return (
-      <p className="sub">
-        It runs on this computer. To rent machines too, turn on “Rent machines with your
-        money” for Experiments in Nessa&apos;s Settings, under Plugins.
-      </p>
+      <>
+        {held === undefined ? null : <StillRented place={held} onHere={onHere} />}
+        <p className="sub">
+          {held === undefined ? "It runs on this computer. " : ""}To rent machines, turn
+          on “Rent machines with your money” for Experiments in Nessa&apos;s Settings,
+          under Plugins.
+        </p>
+      </>
     )
   const { kind, shape, model } = picked
   const boats = boatShapes(rentals)
