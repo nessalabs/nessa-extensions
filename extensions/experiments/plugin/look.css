@@ -78,7 +78,7 @@ body[data-nessa-mode="dark"] {
 body {
   margin: 0;
   min-height: 100vh;
-  background: var(--bg);
+  background: var(--nessa-page-ground, var(--bg));
   color: var(--fg);
   font: 400 14px/1.5 var(--sans);
   overflow-x: clip;
