@@ -128,6 +128,10 @@ export function NewScreen({
       ...(place === undefined ? {} : { place }),
     }),
   )
+  useLayoutEffect(() => {
+    // A frame the person is not in may not take the focus: browsers refuse it, and say so.
+    if (document.hasFocus()) field.current?.focus()
+  }, [])
   const start = () => {
     if (goal.trim() !== "") void create.run()
   }
@@ -162,7 +166,6 @@ export function NewScreen({
         <div className="goalbox">
           <textarea
             ref={field}
-            autoFocus
             rows={2}
             aria-label="The goal"
             placeholder="Say what should get better, and how to measure it"
