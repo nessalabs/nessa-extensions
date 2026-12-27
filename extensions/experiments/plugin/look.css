@@ -3219,7 +3219,8 @@ svg.chat {
 .planning {
   width: min(680px, 100% - 48px);
   min-height: 0;
-  margin: 20px auto 64px;
+  margin: 0 auto;
+  padding: 20px 0 64px;
 }
 .goaltext {
   margin: 6px 0 22px;
@@ -4344,6 +4345,7 @@ svg.chart:focus-visible {
   margin-top: 13px;
 }
 .ways .btn,
+.ways .quiet,
 .ways .field {
   height: 30px;
   min-height: 0;

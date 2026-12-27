@@ -674,7 +674,19 @@ describe("the Experiments plugin", () => {
     expect(screen.queryByRole("button", { name: "Start experiment" })).toBeNull()
     cleanup()
     const store = storeOf({ about: made }, undefined, resting)
-    show(store, "x1")
+    const due: (() => void)[] = []
+    const waits = {
+      now: () => now,
+      after: (_ms: number, run: () => void) => {
+        due.push(run)
+        return () => undefined
+      },
+    }
+    render(<PluginApp store={store} clock={waits} newId={() => "new-1"} at="x1" />)
+    // It has only just been asked, so its silence says nothing yet.
+    expect(screen.getByText("The lead is writing the plan")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Ask again" })).toBeNull()
+    act(() => due.forEach((run) => run()))
     await pressed("Ask again")
     expect(store.plan).toHaveBeenCalledOnce()
   })

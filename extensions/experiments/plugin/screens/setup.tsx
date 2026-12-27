@@ -3,7 +3,7 @@
  * can still change, what the lead asks, and the plan once it is written. Every
  * choice is kept in the experiment's records: closing the page loses nothing.
  */
-import { useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 
 import type { Rentals } from "../machines.ts"
 import { runsOn } from "../settings.ts"
@@ -70,6 +70,23 @@ function PlanCard({
 const restOf = (goal: string, title: string) =>
   goal.startsWith(title) ? goal.slice(title.length).replace(/^[.\s]+/, "") : goal
 
+/** How long a lead may take to begin before its silence is said. */
+const BEGINS_MS = 4_000
+
+/** Whether something has been so for a while, not only for a moment. */
+function useLasting(is: boolean, after: (ms: number, run: () => void) => () => void) {
+  const [lasted, setLasted] = useState(false)
+  useEffect(() => {
+    if (!is) return
+    const stop = after(BEGINS_MS, () => setLasted(true))
+    return () => {
+      stop()
+      setLasted(false)
+    }
+  }, [is, after])
+  return is && lasted
+}
+
 export function SetupScreen({
   experiment,
   trouble,
@@ -111,9 +128,9 @@ export function SetupScreen({
   const again = useAction(on.plan)
   const chat = useAction(on.openChat)
   const [lead] = members
-  // Until Nessa has said who is at work, a plan that is not there is being written.
-  const reading =
-    lead?.atWork === true || (plan === undefined && lead?.atWork === undefined)
+  // Until its lead has been quiet for a while, a plan that is not there is being written.
+  const silent = useLasting(plan === undefined && lead?.atWork === false, after)
+  const reading = lead?.atWork === true || (plan === undefined && !silent)
   const helpers = changed.helpers ?? about.helpers ?? []
   const place = changed.place === undefined ? about.place : (changed.place ?? undefined)
   const limits = changed.limits ?? experiment.limits
