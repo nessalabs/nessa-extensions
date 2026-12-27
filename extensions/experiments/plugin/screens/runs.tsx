@@ -15,7 +15,7 @@ import {
   type Run,
 } from "../view.ts"
 import { useWidth } from "./charts.tsx"
-import { Dot, Face, Icon, Pill, Progress, VerdictMark } from "./parts.tsx"
+import { Dot, Face, Icon, many, Pill, Progress, VerdictMark } from "./parts.tsx"
 import type { Go } from "./place.ts"
 import { Choose } from "./menu.tsx"
 
@@ -159,7 +159,7 @@ const widths: Readonly<Partial<Record<ColumnId, number>>> = {
   score: 82,
   change: 104,
   verdict: 134,
-  agent: 108,
+  agent: 116,
   guard: 88,
   took: 72,
 }
@@ -474,8 +474,8 @@ export function RunsTable({
         {pages < 2 ? null : (
           <div className="pages">
             <span className="sub num">
-              {page * pageSize + 1} to {Math.min(list.length, (page + 1) * pageSize)} of{" "}
-              {list.length}
+              {many(page * pageSize + 1)} to{" "}
+              {many(Math.min(list.length, (page + 1) * pageSize))} of {many(list.length)}
             </span>
             <button
               type="button"

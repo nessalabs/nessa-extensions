@@ -181,6 +181,7 @@ const asShown = (entry: Entry): Parameters<Store["approve"]> => [
     helpers: entry.about.helpers ?? [],
     limits: limitsOf(entry.about),
     place: entry.about.place,
+    folder: entry.about.folder,
     plan: { document: entry.documentRevision, numbers: entry.planRevision },
   },
 ]
@@ -700,6 +701,22 @@ describe("an experiment from its goal to its end", () => {
     expect(now().about.step).toBe("plan")
   })
 
+  it("starts nothing while the lead is at work on the plan, also when the page can't know yet", async () => {
+    let busy: string | undefined
+    const { store, now, sent } = await underway({}, () =>
+      busy === undefined ? [] : [{ sessionId: busy, running: true }],
+    )
+    busy = now().about.chat
+    const told = sent().length
+    await expect(store.approve(...asShown(now()))).rejects.toThrow(/changing the plan/)
+    expect(sent()).toHaveLength(told)
+    busy = undefined
+    await store.approve(...asShown(now()))
+    await expect(store.moveTo(now(), "/other")).rejects.toThrow(/approved already/)
+    await expect(store.changePlan(now(), "More.")).rejects.toThrow(/approved already/)
+    expect(store.shown().stuck.get(now().id)).toContain("was not sent")
+  })
+
   it("starts nothing while the lead has not heard what was said last", async () => {
     const { store, now, sent, refuse, arrived } = await underway({}, () => [])
     refuse("sessions.send", "unavailable")
@@ -1057,10 +1074,12 @@ describe("an experiment from its goal to its end", () => {
   })
 
   it("counts no time while it is paused", async () => {
+    let running = false
     const { store, now, pass } = await underway({ minutes: 30 }, () => [
-      { sessionId: "00000002-id", running: true },
+      { sessionId: "00000002-id", running },
     ])
     await store.approve(...asShown(now()))
+    running = true
     await pass(20)
     await store.pause(now())
     await pass(500)

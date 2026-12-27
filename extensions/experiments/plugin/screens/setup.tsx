@@ -118,6 +118,7 @@ export function SetupScreen({
     helpers,
     limits,
     place,
+    folder: about.folder,
     plan: { document: entry.documentRevision, numbers: entry.planRevision },
   }
   const approve = useAction(async () => {
@@ -238,11 +239,13 @@ export function SetupScreen({
             </p>
           ) : ready ? (
             <div className="govern">
-              <Say
-                label="Ask for a change"
-                sent="Sent. The lead changes the plan."
-                onSay={on.changePlan}
-              />
+              <fieldset className="held1" disabled={approve.pending}>
+                <Say
+                  label="Ask for a change"
+                  sent="Sent. The lead changes the plan."
+                  onSay={on.changePlan}
+                />
+              </fieldset>
               <button
                 type="button"
                 className="btn main"
@@ -255,7 +258,7 @@ export function SetupScreen({
                     ? "Start experiment"
                     : "Rent and start"}
               </button>
-              <Trouble of={approve.trouble ?? draft.trouble} />
+              <Trouble of={draft.trouble ?? approve.trouble} />
             </div>
           ) : (
             <div className="late">

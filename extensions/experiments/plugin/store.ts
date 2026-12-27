@@ -142,6 +142,7 @@ export interface Agreed {
   readonly helpers: readonly Helper[]
   readonly limits: Limits
   readonly place: Place | undefined
+  readonly folder: string | undefined
   /** At which revisions its two records were read: the document, and its numbers. */
   readonly plan: { readonly document: number; readonly numbers: number }
 }
@@ -499,6 +500,17 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     const all = entries(mirror.shown ?? new Map())
     const now = all.find((each) => each.id === entry.id) ?? entry
     await alone(now, () => act(now))
+  }
+
+  /**
+   * Refuses what only holds before the plan is approved. The form it was asked
+   * in can be gone by now, so the experiment says it too.
+   */
+  const unapproved = ({ id, about }: Entry, so: string) => {
+    if (about.step !== undefined) return
+    const why = `Its plan was approved already, so ${so}`
+    stick(id, why)
+    throw new Failed(why)
   }
 
   /** `about` as it is kept, and the revision it is kept at. */
@@ -1226,12 +1238,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     choose: (entry, { place, helpers, ...choices }) =>
       inTurn(entry, async (now) => {
         const { place: held, ...about } = now.about
-        if (about.step === undefined) {
-          // Its form can be gone by now, so the experiment says it too.
-          const why = "Its plan was approved already, so your last change was not kept."
-          stick(now.id, why)
-          throw new Failed(why)
-        }
+        unapproved(now, "your last change was not kept.")
         const at = place === undefined ? held : (place ?? undefined)
         await keepAbout(now, {
           ...about,
@@ -1263,6 +1270,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     },
     moveTo: (entry, folder) =>
       inTurn(entry, async (now) => {
+        unapproved(now, "it stays in its folder.")
         // One whose lead was told nothing yet hears of it with the goal.
         if (!now.started) await keepAbout(now, { ...now.about, folder })
         else
@@ -1272,7 +1280,10 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
           }))
       }),
     plan: (entry) =>
-      inTurn(entry, (now) => step(now, { text: planning(now.id, now.problems) })),
+      inTurn(entry, async (now) => {
+        unapproved(now, "it needs no other plan.")
+        await step(now, { text: planning(now.id, now.problems) })
+      }),
     giveBack: (entry) => alone(entry, () => giveBack(entry)),
     answer: (entry, answers) =>
       alone(entry, async () => {
@@ -1304,8 +1315,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       }),
     changePlan: (entry, text) =>
       inTurn(entry, async (now) => {
-        if (now.about.step === undefined)
-          throw new Failed("Its plan was approved already. Tell the lead in its chat.")
+        unapproved(now, "what you asked for was not sent. Tell the lead in its chat.")
         await step(now, {
           text: changing(now.id, text),
           records: saying(now, now.about.chat, text),
@@ -1313,22 +1323,28 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       }),
     approve: (entry, agreed) =>
       alone(entry, async () => {
-        const { helpers = [], place, owed } = entry.about
+        const { helpers = [], place, folder, owed } = entry.about
         const { plan: seen, ...choices } = agreed
-        if (!alike({ helpers, limits: limitsOf(entry.about), place }, choices))
+        if (!alike({ helpers, limits: limitsOf(entry.about), place, folder }, choices))
           throw new Failed(
             "Its choices were changed in another tab. Look at them, then start it.",
           )
         if (owed !== undefined)
           throw new Failed("The lead has not heard your last words yet. Try again soon.")
-        // The page's copy can be older than what the lead wrote last.
+        // What the page holds can be older than what the lead does and wrote. Who
+        // is at work is asked first: a turn that ends after it left its revisions.
+        const { chat } = entry.about
+        const answer = await inWords(sessions.list())
+        if (chatsListed(answer, shown.chats)?.get(chat)?.running === true)
+          throw new Failed("The lead is changing the plan. Look at it, then start it.")
         const [document, numbers] = await Promise.all(
           ["document", "plan"].map(async (name) => {
             const read = await inWords(records.get({ key: `${root}${entry.id}/${name}` }))
             return revisionOf(read.record) ?? 0
           }),
         )
-        if (unanswered(entry).length > 0)
+        const now = entries(mirror.shown ?? new Map()).find(({ id }) => id === entry.id)
+        if (unanswered(now ?? entry).length > 0)
           throw new Failed("The lead asked something just now. Answer it first.")
         if (document !== seen.document || numbers !== seen.numbers)
           throw new Failed("The plan was changed just now. Look at it, then start it.")

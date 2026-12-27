@@ -3229,7 +3229,7 @@ svg.chat {
   display: grid;
   margin: 18px 0 0;
 }
-.goaltext + .terms {
+.goaltext + .held1 > .terms {
   margin-top: 0;
 }
 .term {

@@ -465,6 +465,7 @@ describe("the Experiments plugin", () => {
         helpers: [],
         limits: { runs: 7 },
         place: undefined,
+        folder: undefined,
         plan: { document: 3, numbers: 2 },
       },
     ])

@@ -449,7 +449,8 @@ export function AgentsTab({
         {pages < 2 ? null : (
           <div className="pages">
             <span className="sub num">
-              {page * perPage + 1} to {Math.min(sorted.length, (page + 1) * perPage)} of{" "}
+              {many(page * perPage + 1)} to{" "}
+              {many(Math.min(sorted.length, (page + 1) * perPage))} of{" "}
               {many(sorted.length)}
             </span>
             <button
