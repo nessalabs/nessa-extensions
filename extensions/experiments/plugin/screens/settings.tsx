@@ -34,7 +34,9 @@ export function SettingsScreen({
   const words = over ?? shown.instructions
   return (
     <section className="planning" aria-label="Experiment settings">
-      {onBack === undefined ? null : <Back to="Experiments" onBack={onBack} />}
+      {onBack === undefined ? null : (
+        <Back to="Experiments" onBack={() => void draft.leave(onBack)} />
+      )}
       <div className="titled">
         <h1>New experiments start with</h1>
         <span className="sub" role="status">

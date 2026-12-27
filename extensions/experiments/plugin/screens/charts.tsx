@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type PointerEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react"
 
@@ -89,7 +89,7 @@ function Plot<Item>({
 }) {
   const [at, setAt] = useState<number | undefined>()
   const item = at === undefined ? undefined : items[at]
-  const nearest = (event: PointerEvent<SVGSVGElement>) => {
+  const nearest = (event: MouseEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect()
     const x = event.clientX - box.left
     const y = event.clientY - box.top
@@ -134,8 +134,10 @@ function Plot<Item>({
         }}
         onBlur={() => setAt(undefined)}
         onKeyDown={onKeyDown}
-        onClick={() => {
-          if (item !== undefined) onOpen?.(item)
+        onClick={(event) => {
+          // A tap also moves the focus here, which points at the newest one first.
+          const found = items[nearest(event) ?? -1]
+          if (found !== undefined) onOpen?.(found)
         }}
       >
         {children}
@@ -506,7 +508,7 @@ function Trade({ experiment, width, onOpen }: ChartProps) {
             textAnchor={flip ? "end" : "start"}
             style={{ fill: "var(--warn)" }}
           >
-            Limit {guard.format(bound)}
+            {guard.atMost ? "At most" : "At least"} {guard.format(bound)}
           </text>
         </>
       )}
@@ -1282,7 +1284,9 @@ export function GuardMeter({
         {bound === undefined ? null : <u style={{ left: `${(bound / top) * 100}%` }} />}
       </div>
       {bound === undefined ? null : (
-        <p className="sub small r">Limit {guard.format(bound)}</p>
+        <p className="sub small r">
+          {guard.atMost ? "At most" : "At least"} {guard.format(bound)}
+        </p>
       )}
     </div>
   )

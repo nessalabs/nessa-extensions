@@ -133,5 +133,6 @@ describe("a value as written", () => {
     expect(signed(as("min"), -2.3)).toBe("−2.3 min")
     expect(written(as("%"), 76.2)).toBe("76.2%")
     expect(written(as("ms"), 1200)).toBe("1,200.0 ms")
+    expect(written(as(" kgCO2eq"), 1)).toBe("1.0 kgCO2eq")
   })
 })

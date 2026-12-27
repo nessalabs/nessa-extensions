@@ -404,9 +404,7 @@ function Stopping({
           )}
           {over || stops.length === 0 ? null : (
             <p className="sub small above">
-              {stops.length > 1 ? "Whichever comes first. " : ""}
-              Kept while this page or another Nessa window has Experiments open; the lead
-              knows the limits too.
+              Checked while Experiments is open in a window.
             </p>
           )}
         </>

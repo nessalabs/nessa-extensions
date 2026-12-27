@@ -3,7 +3,7 @@
  * can still change, what the lead asks, and the plan once it is written. Every
  * choice is kept in the experiment's records: closing the page loses nothing.
  */
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 
 import type { Rentals } from "../machines.ts"
 import { runsOn } from "../settings.ts"
@@ -34,9 +34,12 @@ export function Term({
 function PlanCard({
   title,
   about,
+  changed,
   onOpen,
 }: {
   readonly title: string
+  /** Whether it was written again since it was opened here. */
+  readonly changed: boolean
   readonly about: string
   readonly onOpen: () => Promise<void>
 }) {
@@ -56,7 +59,7 @@ function PlanCard({
           <b className="clip">Plan: {title}</b>
           <span className="sub">{about}</span>
         </span>
-        <span className="open1">Open</span>
+        <span className="open1">{changed ? "Changed" : "Open"}</span>
       </button>
       <Trouble of={open.trouble} />
     </>
@@ -125,12 +128,19 @@ export function SetupScreen({
     // What could not be kept is said, and nothing starts without it.
     if (await draft.flush()) await on.approve(seen)
   })
+  const [opened, setOpened] = useState<Agreed["plan"] | undefined>()
+  const openPlan = async () => {
+    await on.openPlan()
+    setOpened(seen.plan)
+  }
   const goal = restOf(about.goal, about.title)
   const wanted = questions.find((each) => each.wants === "folder")
   const ready = plan !== undefined && entry.plan !== undefined && questions.length === 0
   return (
     <section className="planning" aria-label={about.title}>
-      {on.back === undefined ? null : <Back to="Experiments" onBack={on.back} />}
+      {on.back === undefined ? null : (
+        <Back to="Experiments" onBack={() => void draft.leave(on.back)} />
+      )}
       <div className="titled">
         <h1 title={about.goal}>{about.title}</h1>
         {entry.started ? (
@@ -140,7 +150,7 @@ export function SetupScreen({
           </button>
         ) : null}
       </div>
-      <Trouble of={chat.trouble ?? (ready ? undefined : draft.trouble)} />
+      <Trouble of={chat.trouble ?? (ready && !reading ? undefined : draft.trouble)} />
       {goal === "" ? null : <p className="sub goaltext">{goal}</p>}
       {/* What is being approved stays as it was when Start was pressed. */}
       <fieldset className="held1" disabled={approve.pending}>
@@ -221,7 +231,16 @@ export function SetupScreen({
       ) : (
         <>
           {plan === undefined ? null : (
-            <PlanCard title={about.title} about={plan.about} onOpen={on.openPlan} />
+            <PlanCard
+              title={about.title}
+              about={plan.about}
+              changed={
+                opened !== undefined &&
+                (opened.document !== seen.plan.document ||
+                  opened.numbers !== seen.plan.numbers)
+              }
+              onOpen={openPlan}
+            />
           )}
           {questions.length > 0 ? (
             <Asks

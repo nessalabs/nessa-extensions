@@ -858,6 +858,38 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     })
   }
 
+  /** The records as Nessa has them now, also what this page has not read yet. */
+  const latestRecords = async (): Promise<Records> => {
+    let now = mirror
+    for (;;) {
+      const page = recordPage(
+        await inWords(
+          records.list(now.cursor === undefined ? {} : { after: now.cursor }),
+        ),
+      )
+      if (page === undefined) throw new Failed()
+      now = received(now, page)
+      if (!page.more) return now.shown ?? new Map()
+    }
+  }
+
+  /**
+   * Refuses when the plan is no longer the one that was seen. What the page holds
+   * can be older than what the lead does and wrote. Who is at work is asked first:
+   * a turn that ended before that left its records.
+   */
+  const stillAgreed = async ({ id, about }: Entry, seen: Agreed["plan"]) => {
+    const answer = await inWords(sessions.list())
+    if (chatsListed(answer, shown.chats)?.get(about.chat)?.running === true)
+      throw new Failed("The lead is changing the plan. Look at it, then start it.")
+    const now = entries(await latestRecords()).find((each) => each.id === id)
+    if (now === undefined) throw new Failed("This experiment was deleted.")
+    if (unanswered(now).length > 0)
+      throw new Failed("The lead asked something just now. Answer it first.")
+    if (now.documentRevision !== seen.document || now.planRevision !== seen.numbers)
+      throw new Failed("The plan was changed just now. Look at it, then start it.")
+  }
+
   /** Whether agents were set to work on this machine, as far as can be read. */
   const worksOn = async (id: string, { group }: Machine) => {
     const read = await records.get({ key: `${root}${id}/about` }).catch(() => undefined)
@@ -1331,28 +1363,14 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
           )
         if (owed !== undefined)
           throw new Failed("The lead has not heard your last words yet. Try again soon.")
-        // What the page holds can be older than what the lead does and wrote. Who
-        // is at work is asked first: a turn that ends after it left its revisions.
-        const { chat } = entry.about
-        const answer = await inWords(sessions.list())
-        if (chatsListed(answer, shown.chats)?.get(chat)?.running === true)
-          throw new Failed("The lead is changing the plan. Look at it, then start it.")
-        const [document, numbers] = await Promise.all(
-          ["document", "plan"].map(async (name) => {
-            const read = await inWords(records.get({ key: `${root}${entry.id}/${name}` }))
-            return revisionOf(read.record) ?? 0
-          }),
-        )
-        const now = entries(mirror.shown ?? new Map()).find(({ id }) => id === entry.id)
-        if (unanswered(now ?? entry).length > 0)
-          throw new Failed("The lead asked something just now. Answer it first.")
-        if (document !== seen.document || numbers !== seen.numbers)
-          throw new Failed("The plan was changed just now. Look at it, then start it.")
+        await stillAgreed(entry, seen)
         const kept = await rent(keptOf(entry))
         const { about } = kept
         const { machine } = about
-        await using(kept, () =>
-          step(
+        await using(kept, async () => {
+          // Renting takes a while, and the lead can write meanwhile.
+          if (about.place !== undefined) await stillAgreed(entry, seen)
+          await step(
             at(entry, kept),
             {
               text: approval(
@@ -1368,8 +1386,8 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
               approvedAt: timing.now(),
               clock: { spent: 0, since: timing.now() },
             }),
-          ),
-        )
+          )
+        })
       }),
     tell: (entry, chat, text) =>
       alone(entry, () => step(entry, { chat, text, records: saying(entry, chat, text) })),

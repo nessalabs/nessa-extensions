@@ -185,13 +185,14 @@ export function AgentsTab({
   const busy = open.filter(({ member }) => active(member)).length
   // Whoever looks for one by name finds it at rest too; with nobody at work there is only everyone.
   const everyone = table.all || words !== "" || !all.some(({ member }) => active(member))
+  const paid = all.some(({ money }) => money !== undefined)
   const by: Record<SortId, (row: Row) => string | number> = {
     name: ({ member }) => member.name.toLowerCase(),
     state: ({ member }) => groupAt(member),
     area: ({ member }) => member.approach?.name ?? "~",
     gained: ({ gained }) => (up ? gained : -gained),
     kept: ({ kept }) => kept,
-    spent: ({ money, minutes }) => money ?? minutes,
+    spent: ({ money, minutes }) => (paid ? (money ?? -1) : minutes),
   }
   const sorted = open
     .filter(({ member }) => everyone || active(member))
@@ -212,7 +213,6 @@ export function AgentsTab({
   const pages = Math.max(1, Math.ceil(sorted.length / perPage))
   const page = Math.min(table.page, pages - 1)
   const rows = sorted.slice(page * perPage, (page + 1) * perPage)
-  const paid = all.some(({ money }) => money !== undefined)
   const ran = all.some(({ settled }) => settled > 0)
   const wide = width === 0 || width >= 640
   const columns: {

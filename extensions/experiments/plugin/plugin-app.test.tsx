@@ -360,6 +360,40 @@ describe("the Experiments plugin", () => {
     expect(store.create.mock.calls[0]?.[2]).toBe("e5")
   })
 
+  it("opens a new one in its tab, unless its agent could not be told", async () => {
+    const store = storeOf({})
+    store.openTab.mockResolvedValue(true)
+    show(store)
+    await pressed(/Make it faster/)
+    await pressed("Start")
+    expect(store.openTab).toHaveBeenCalledWith("new-1", expect.any(String))
+    cleanup()
+    const failed = storeOf({})
+    failed.openTab.mockResolvedValue(true)
+    failed.create.mockResolvedValue({ id: "new-1", trouble: "No agent is set up." })
+    show(failed)
+    await pressed(/Make it faster/)
+    await pressed("Start")
+    expect(failed.openTab).not.toHaveBeenCalled()
+  })
+
+  it("stays where a person went while a new one was being made", async () => {
+    const store = storeOf({})
+    let made = () => {}
+    store.create.mockImplementationOnce(
+      () =>
+        new Promise((land) => (made = () => land({ id: "new-1", trouble: undefined }))),
+    )
+    show(store)
+    await pressed(/Make it faster/)
+    await pressed("Start")
+    await pressed("Settings")
+    await act(async () => made())
+    expect(
+      screen.getByRole("heading", { name: "New experiments start with" }),
+    ).toBeTruthy()
+  })
+
   it("says that an experiment is gone when it is deleted elsewhere", async () => {
     const store = storeOf({ about, plan })
     const { rerender } = show(store, "x1")
@@ -567,6 +601,50 @@ describe("the Experiments plugin", () => {
     expect(store.approve).not.toHaveBeenCalled()
     await pressed("Start experiment")
     expect(store.approve).toHaveBeenCalledOnce()
+  })
+
+  it("says that the plan was changed since it was opened", async () => {
+    const store = storeOf(planned, undefined, resting)
+    const { rerender } = show(store, "x1")
+    await pressed(/^Plan: /)
+    expect(screen.queryByText(/Changed/)).toBeNull()
+    const again = { ...storeOf({ ...planned, note: 1 }, undefined, resting) }
+    const key = `${root}x1/document`
+    const records = new Map(again.shown().records)
+    records.set(key, { key, value: examples.document, revision: 40 })
+    const next = { ...again.shown(), records }
+    rerender(
+      <PluginApp
+        store={{ ...again, shown: () => next }}
+        clock={clock}
+        newId={() => "new-1"}
+        at="x1"
+      />,
+    )
+    expect(screen.getByText("Changed")).toBeTruthy()
+  })
+
+  it("says what could not be kept, also while the lead changes the plan", async () => {
+    const store = storeOf(planned)
+    store.choose.mockRejectedValue(new Failed("Nessa can't be reached."))
+    show(store, "x1")
+    press(/^Helpers: /)
+    press(/Add helpers|Another model/)
+    await pressed(/^Helpers: /)
+    expect(screen.getByText("The lead is changing the plan")).toBeTruthy()
+    expect(screen.getByRole("alert").textContent).toContain("can't be reached")
+  })
+
+  it("stays once at settings that could not be kept, and says why", async () => {
+    const store = storeOf({ about })
+    store.prefer.mockRejectedValue(new Failed("Nessa can't be reached."))
+    show(store)
+    await pressed("Settings")
+    type("Told to every new experiment", "Ask first.")
+    await pressed("Experiments")
+    expect(screen.getByRole("alert").textContent).toContain("can't be reached")
+    await pressed("Experiments")
+    expect(screen.getByRole("heading", { name: "Experiments" })).toBeTruthy()
   })
 
   it("goes back to this computer when renting is no longer allowed", async () => {

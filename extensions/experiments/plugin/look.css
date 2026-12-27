@@ -3299,6 +3299,8 @@ svg.chat {
 }
 .kinds2 {
   display: grid;
+  min-width: 0;
+  border: 0;
   gap: 2px;
   margin: 0 0 6px;
   padding: 0;
@@ -3640,9 +3642,6 @@ section[aria-label="Experiments"] .head .acts {
 .track,
 .prog {
   height: 3px;
-}
-.stops ~ .above {
-  display: none;
 }
 .agents tbody tr:not(.details) {
   cursor: default;

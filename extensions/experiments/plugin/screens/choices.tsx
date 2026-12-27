@@ -117,6 +117,16 @@ export function Helpers({
   readonly onChange: (value: readonly Helper[]) => void
   readonly onClose?: () => void
 }) {
+  const [picking, setPicking] = useState(false)
+  /** The list waits for a pick, which is of the helper as it was when it was asked. */
+  const pickHeld: PickModel = async (held) => {
+    setPicking(true)
+    try {
+      return await onPick(held)
+    } finally {
+      setPicking(false)
+    }
+  }
   const swap = (at: number, next: Helper) =>
     onChange(value.map((each, index) => (index === at ? next : each)))
   return (
@@ -128,7 +138,7 @@ export function Helpers({
       {...(onClose === undefined ? {} : { onClose })}
     >
       {() => (
-        <div className="kinds2">
+        <fieldset className="kinds2" disabled={picking}>
           {value.length === 0 ? (
             <p className="sub">The lead tries every change alone.</p>
           ) : (
@@ -145,7 +155,7 @@ export function Helpers({
                   <Model
                     label="Model"
                     value={each}
-                    onPick={onPick}
+                    onPick={pickHeld}
                     onChange={(model) => swap(at, { count: each.count, ...model })}
                   />
                   <button
@@ -170,7 +180,7 @@ export function Helpers({
               <span>{value.length === 0 ? "Add helpers" : "Another model"}</span>
             </button>
           )}
-        </div>
+        </fieldset>
       )}
     </Pop>
   )

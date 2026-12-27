@@ -7,6 +7,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react"
@@ -114,6 +115,10 @@ export function PluginApp({
   const [seen, setSeen] = useState<string | undefined>()
   if (open !== undefined && seen !== open.entry.id) setSeen(open.entry.id)
 
+  const showing = useRef(place)
+  useEffect(() => {
+    showing.current = place
+  })
   const to = (next: Place) => setTrail((held) => [...held.slice(-30), next])
   /** Back to the list, only where a place could not have a tab of its own. */
   const toList = at === undefined ? () => setTrail([{ at: "list" }]) : undefined
@@ -152,6 +157,7 @@ export function PluginApp({
     onRentals: store.rentals,
   }
   const create = async (made: NewExperiment, id: string) => {
+    const from = place
     setMaking((held) => new Set(held).add(id))
     const created = await store
       .create(made, settings, id)
@@ -160,7 +166,11 @@ export function PluginApp({
       )
     if (created.trouble !== undefined)
       setUntold((held) => new Map(held).set(created.id, created.trouble ?? ""))
-    await show(id, titleOf(made.goal))
+    // Whoever went elsewhere meanwhile stays there.
+    if (showing.current !== from) return
+    // Only this page knows why it failed: a tab of its own would not say it.
+    if (created.trouble === undefined) await show(id, titleOf(made.goal))
+    else setTrail([...(at === undefined ? [{ at: "list" } as const] : []), placeAt(id)])
   }
   const page = (() => {
     switch (place.at) {

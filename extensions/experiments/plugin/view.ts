@@ -197,7 +197,7 @@ export function written(metric: Metric, value: number): string {
 function grouped(formatted: string): string {
   return formatted
     .replace(/\d{4,}/, (digits) => Number(digits).toLocaleString("en-US"))
-    .replace(/(\d)(?=\p{L}{2})/u, "$1 ")
+    .replace(/^(\D*\d[\d.,]*)(?=\p{L}{2})/u, "$1 ")
 }
 
 /** A change with its sign, and in points when the metric is a share. */

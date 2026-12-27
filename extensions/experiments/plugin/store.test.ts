@@ -701,6 +701,14 @@ describe("an experiment from its goal to its end", () => {
     expect(now().about.step).toBe("plan")
   })
 
+  it("starts nothing over a question the page has not read yet", async () => {
+    const { store, now, say, sent } = await underway({}, () => [])
+    const told = sent().length
+    await say("questions/1", examples.folder)
+    await expect(store.approve(...asShown(now()))).rejects.toThrow(/asked something/)
+    expect(sent()).toHaveLength(told)
+  })
+
   it("starts nothing while the lead is at work on the plan, also when the page can't know yet", async () => {
     let busy: string | undefined
     const { store, now, sent } = await underway({}, () =>
@@ -1436,6 +1444,22 @@ describe("an experiment on a rented machine", () => {
     all.refuse("compute.stop", undefined)
     await all.pass(2)
     expect(all.machines.size).toBe(0)
+  })
+
+  it("gives a machine back when the plan was written again while it was rented", async () => {
+    const all = await rented()
+    const compute = computeOf(all.host)
+    if (compute === undefined) throw new Error("nothing to rent with")
+    const { startComputeGroup: start } = compute
+    compute.startComputeGroup = async (params) => {
+      await all.say("plan", { ...examples.plan, target: 99, baseline: examples.baseline })
+      return start(params)
+    }
+    const told = all.sent().length
+    await expect(all.store.approve(...asShown(all.now()))).rejects.toThrow(/changed just/)
+    expect(all.sent()).toHaveLength(told)
+    expect(all.machines.size).toBe(0)
+    expect(all.now().about.step).toBe("plan")
   })
 
   it("gives back what was being rented when the page was loaded again", async () => {

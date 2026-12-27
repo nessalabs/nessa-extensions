@@ -15,6 +15,8 @@ export interface Draft<Change> {
   readonly change: (part: Change) => void
   /** Keeps all of it now; whether nothing is left to keep. */
   readonly flush: () => Promise<boolean>
+  /** Goes once all is kept. What can't be is said first, and is given up when they go anyway. */
+  readonly leave: (go: (() => void) | undefined) => Promise<void>
 }
 
 const moment = 500
@@ -80,5 +82,8 @@ export function useDraft<Change extends object>(
       leave()
     }
   }, [flush])
-  return { held, state, trouble, change, flush }
+  const leave = async (go: (() => void) | undefined) => {
+    if (trouble !== undefined || (await flush())) go?.()
+  }
+  return { held, state, trouble, change, flush, leave }
 }
