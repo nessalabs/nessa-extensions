@@ -87,7 +87,7 @@ export interface Member {
   readonly status: { readonly word: string; readonly tone: Tone; readonly line: string }
   readonly run: number | undefined
   /** Whether its chat is at work, as Nessa says. */
-  readonly atWork: boolean
+  readonly atWork: boolean | undefined
 }
 
 export type State =
@@ -392,7 +392,7 @@ function membersOf(
       approach: approaches.find((area) => area.id === found?.area),
       status,
       run: measuring ? found?.run : undefined,
-      atWork: held?.running === true,
+      atWork: chats === undefined ? undefined : held?.running === true,
     }
   }
   const all = [...entry.agents]
@@ -406,7 +406,10 @@ function membersOf(
     about.chat,
     "Decides what to try and what to keep",
   )
-  const picked = (about.helpers ?? []).map((helper) => {
+  const named = (about.helpers ?? []).flatMap((helper) =>
+    helper.name === undefined ? [] : [{ ...helper, name: helper.name }],
+  )
+  const picked = named.map((helper) => {
     const found = all.find(
       ([id, each]) =>
         !taken.has(id) && each.name.toLowerCase() === helper.name.toLowerCase(),
@@ -436,7 +439,7 @@ function stateOf(entry: Entry, chats: Chats | undefined): State {
   if (!entry.started) return "unstarted"
   if (about.ended !== undefined || entry.finish !== undefined) return "done"
   if (about.step !== undefined)
-    return about.step === "plan" && entry.document !== undefined ? "review" : "setup"
+    return entry.document !== undefined && entry.plan !== undefined ? "review" : "setup"
   if (about.clock !== undefined && about.clock.since === undefined) return "paused"
   if (chats === undefined || unanswered(entry).length > 0) return "running"
   return chatsOf(entry).some((chat) => {

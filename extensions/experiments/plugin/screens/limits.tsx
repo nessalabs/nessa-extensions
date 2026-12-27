@@ -2,61 +2,8 @@
 import { useState } from "react"
 
 import type { Limits } from "../notebook.ts"
-import { dollars, duration, type Experiment } from "../view.ts"
+import { counted, dollars, duration, type Experiment } from "../view.ts"
 import { Trouble, useAction } from "./parts.tsx"
-import { Choose, ChooseMany } from "./menu.tsx"
-
-type Unit = "hours" | "days"
-const units = [
-  { id: "hours", name: "hours" },
-  { id: "days", name: "days" },
-] as const
-const inMinutes = { hours: 60, days: 1_440 } as const
-
-export interface Draft {
-  readonly on: Readonly<Record<keyof Limits, boolean>>
-  readonly money: string
-  readonly time: string
-  readonly unit: Unit
-  readonly runs: string
-}
-
-export function draftOf(limits: Limits, runs: number): Draft {
-  const { minutes } = limits
-  const unit = minutes !== undefined && minutes >= 2_880 ? "days" : "hours"
-  return {
-    on: {
-      goal: limits.goal === true,
-      money: limits.money !== undefined,
-      minutes: minutes !== undefined,
-      runs: limits.runs !== undefined,
-    },
-    money: String(limits.money ?? 20),
-    time: String(
-      minutes === undefined ? 8 : Number((minutes / inMinutes[unit]).toFixed(2)),
-    ),
-    unit,
-    runs: String(limits.runs ?? runs),
-  }
-}
-
-/** The limits a draft says, or nothing while one of them is not a number yet. */
-export function limitsIn(draft: Draft): Limits | undefined {
-  const { on } = draft
-  const money = Number(draft.money)
-  const minutes = Number(draft.time) * inMinutes[draft.unit]
-  const runs = Number(draft.runs)
-  if (on.money && !(money > 0 && money <= 1_000_000)) return undefined
-  if (on.minutes && !(minutes > 0 && minutes <= 527_040)) return undefined
-  if (on.runs && !(Number.isInteger(runs) && runs >= 1 && runs <= 10_000))
-    return undefined
-  return {
-    ...(on.goal ? { goal: true } : {}),
-    ...(on.money ? { money } : {}),
-    ...(on.minutes ? { minutes } : {}),
-    ...(on.runs ? { runs } : {}),
-  }
-}
 
 /** The limits in words, for a sentence that starts with "It stops when". */
 export function limitWords(limits: Limits): readonly string[] {
@@ -70,109 +17,162 @@ export function limitWords(limits: Limits): readonly string[] {
   ]
 }
 
-const ways = [
-  { id: "goal", name: "Goal reached", note: "The plan names the number" },
-  {
-    id: "money",
-    name: "Money spent",
-    note: "What the agents report and what the machine costs, not your subscription",
-  },
-  { id: "minutes", name: "Time passed", note: "Pauses are not counted" },
-  { id: "runs", name: "Runs done", note: "A run is one change, tried and measured" },
-] as const
+/** What it stops at, for a sentence that starts with "Stops at". */
+export function stopsAt(limits: Limits): readonly string[] {
+  return [
+    ...(limits.goal === true ? ["the goal"] : []),
+    ...(limits.runs === undefined ? [] : [counted(limits.runs, "run")]),
+    ...(limits.money === undefined ? [] : [dollars(limits.money)]),
+    ...(limits.minutes === undefined ? [] : [duration(limits.minutes)]),
+  ]
+}
 
+/** One amount: a step less, a step more, typed, or no limit. */
 function Amount({
-  label,
+  name,
+  note,
   value,
+  first,
+  step,
+  most,
+  whole = false,
+  before = "",
+  after = "",
   onChange,
-  before,
-  after,
 }: {
-  readonly label: string
-  readonly value: string
-  readonly onChange: (value: string) => void
+  readonly name: string
+  readonly note?: string
+  readonly value: number | undefined
+  /** What it starts from when a person wants a limit. */
+  readonly first: number
+  readonly step: number
+  readonly most: number
+  readonly whole?: boolean
   readonly before?: string
   readonly after?: string
+  readonly onChange: (value: number | undefined) => void
 }) {
+  const [typed, setTyped] = useState<string | undefined>()
+  const said = typed ?? String(value ?? "")
   return (
-    <span className="amount">
-      {before}
-      <input
-        inputMode="decimal"
-        aria-label={label}
-        value={value}
-        style={{ width: `${Math.max(1, value.length) + 0.2}ch` }}
-        onChange={(event) => {
-          const next = event.target.value.replaceAll(",", "")
-          if (/^\d*\.?\d*$/.test(next)) onChange(next)
-        }}
-      />
-      {after}
-    </span>
+    <div className="amount1">
+      <span>
+        {name}
+        {note === undefined ? null : <small>{note}</small>}
+      </span>
+      {value === undefined ? (
+        <button
+          type="button"
+          className="chip"
+          aria-label={`${name}: no limit`}
+          onClick={() => onChange(first)}
+        >
+          <span>No limit</span>
+        </button>
+      ) : (
+        <span className="stepper">
+          <button
+            type="button"
+            aria-label={`Less: ${name}`}
+            onClick={() => onChange(value > step ? value - step : undefined)}
+          >
+            −
+          </button>
+          <label>
+            {before}
+            <input
+              inputMode={whole ? "numeric" : "decimal"}
+              aria-label={name}
+              value={said}
+              style={{ width: `${Math.max(1, said.length) + 0.4}ch` }}
+              onFocus={(event) => event.target.select()}
+              onChange={(event) => {
+                const next = event.target.value.replaceAll(",", "")
+                if (!(whole ? /^\d{0,7}$/ : /^\d{0,7}(\.\d{0,2})?$/).test(next)) return
+                setTyped(next)
+                if (Number(next) > 0) onChange(Math.min(most, Number(next)))
+              }}
+              onBlur={() => setTyped(undefined)}
+            />
+            {after}
+          </label>
+          <button
+            type="button"
+            aria-label={`More: ${name}`}
+            disabled={value >= most}
+            onClick={() => onChange(Math.min(most, value + step))}
+          >
+            +
+          </button>
+        </span>
+      )}
+    </div>
   )
 }
 
 /** Which limits hold, and the number of each. */
-export function LimitRules({
-  draft,
+export function StopsForm({
+  value,
   onChange,
 }: {
-  readonly draft: Draft
-  readonly onChange: (draft: Draft) => void
+  readonly value: Limits
+  readonly onChange: (value: Limits) => void
 }) {
-  const { on } = draft
+  const { goal, runs, money, minutes } = value
+  const set = (name: "runs" | "money" | "minutes") => (next: number | undefined) => {
+    const { [name]: _old, ...rest } = value
+    onChange(next === undefined ? rest : { ...rest, [name]: next })
+  }
+  const time = set("minutes")
   return (
-    <>
-      <div className="line">
-        <span className="l">Stops when</span>
-        <ChooseMany
-          label="Stops when"
-          values={ways.filter(({ id }) => on[id]).map(({ id }) => id)}
-          empty="Only when you stop it"
-          options={ways}
-          onChange={(id, now) => onChange({ ...draft, on: { ...on, [id]: now } })}
-        />
+    <div className="stopform">
+      <p className="sub">Whatever comes first.</p>
+      <div className="amount1">
+        <span>When the goal is reached</span>
+        <button
+          type="button"
+          className="chip"
+          aria-pressed={goal === true}
+          aria-label="Stop when the goal is reached"
+          onClick={() => {
+            const { goal: _old, ...rest } = value
+            onChange(goal === true ? rest : { ...rest, goal: true })
+          }}
+        >
+          <span>{goal === true ? "Yes" : "No"}</span>
+        </button>
       </div>
-      {on.money ? (
-        <div className="line">
-          <span className="l">Money</span>
-          <Amount
-            label="Dollars"
-            before="$"
-            value={draft.money}
-            onChange={(money) => onChange({ ...draft, money })}
-          />
-        </div>
-      ) : null}
-      {on.minutes ? (
-        <div className="line">
-          <span className="l">Time</span>
-          <span className="v">
-            <Amount
-              label={draft.unit}
-              value={draft.time}
-              onChange={(time) => onChange({ ...draft, time })}
-            />
-            <Choose
-              label="Counted in"
-              value={draft.unit}
-              options={units}
-              onChange={(unit) => onChange({ ...draft, unit })}
-            />
-          </span>
-        </div>
-      ) : null}
-      {on.runs ? (
-        <div className="line">
-          <span className="l">Runs</span>
-          <Amount
-            label="Runs"
-            value={draft.runs}
-            onChange={(runs) => onChange({ ...draft, runs })}
-          />
-        </div>
-      ) : null}
-    </>
+      <Amount
+        name="Runs"
+        note="One change, tried and measured"
+        value={runs}
+        first={20}
+        step={5}
+        most={10_000}
+        whole
+        onChange={set("runs")}
+      />
+      <Amount
+        name="Money"
+        note="Not your subscription"
+        value={money}
+        first={10}
+        step={5}
+        most={1_000_000}
+        before="$"
+        onChange={set("money")}
+      />
+      <Amount
+        name="Time"
+        note="Pauses are not counted"
+        value={minutes === undefined ? undefined : Number((minutes / 60).toFixed(2))}
+        first={4}
+        step={1}
+        most={8_784}
+        after=" h"
+        onChange={(hours) => time(hours === undefined ? undefined : hours * 60)}
+      />
+    </div>
   )
 }
 
@@ -199,22 +199,17 @@ export function LimitsEditor({
   readonly onSave: (limits: Limits) => Promise<void>
   readonly onClose: () => void
 }) {
-  const [draft, setDraft] = useState(() =>
-    draftOf(experiment.limits, experiment.settled.length + 20),
-  )
-  const limits = limitsIn(draft)
-  const used = limits === undefined ? undefined : past(experiment, limits)
-  const save = useAction(async () => {
-    if (limits !== undefined) await onSave(limits)
-  })
+  const [limits, setLimits] = useState(experiment.limits)
+  const used = past(experiment, limits)
+  const save = useAction(() => onSave(limits))
   const going = experiment.state === "running" || experiment.state === "still"
   return (
     <div>
-      <LimitRules draft={draft} onChange={setDraft} />
+      <StopsForm value={limits} onChange={setLimits} />
       <p className={used === undefined ? "sub small" : "warn small"} role="status">
         {used !== undefined
           ? `${used}. Saving ${going ? "stops it now" : "leaves it no room to go on"}.`
-          : limits !== undefined && limitWords(limits).length === 0
+          : limitWords(limits).length === 0
             ? "No limit. It goes on until you stop it."
             : ""}
       </p>
@@ -223,7 +218,7 @@ export function LimitsEditor({
         <button
           type="button"
           className="btn main"
-          disabled={limits === undefined || save.pending}
+          disabled={save.pending}
           onClick={() => void save.run().then((saved) => (saved ? onClose() : undefined))}
         >
           {used !== undefined && going ? "Save and stop" : "Save"}

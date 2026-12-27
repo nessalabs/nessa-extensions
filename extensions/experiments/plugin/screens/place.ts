@@ -7,11 +7,9 @@ export type Inside =
   | { readonly at: "run"; readonly run: number }
   /** Runs side by side; 0 is the start. */
   | { readonly at: "compare"; readonly runs: readonly number[] }
-  | { readonly at: "plan" }
 
 export type Place =
   | { readonly at: "list" }
-  | { readonly at: "new" }
   | { readonly at: "settings" }
   | { readonly at: "experiment"; readonly id: string; readonly inside: Inside }
 

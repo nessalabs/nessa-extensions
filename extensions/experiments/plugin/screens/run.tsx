@@ -18,8 +18,11 @@ import { Curves, GuardMeter, Moves } from "./charts.tsx"
 import { Back, Dot, Face, Icon, Pill, Progress, VerdictMark } from "./parts.tsx"
 import { Pieces } from "./piece.tsx"
 import type { Go } from "./place.ts"
-import { whyOf } from "./runs.tsx"
+import { justUp, whyOf } from "./runs.tsx"
 import { useState } from "react"
+
+import { Tall } from "./tall.ts"
+import { Whole, Widen } from "./whole.tsx"
 
 function Change({ run }: { readonly run: Run }) {
   const { files, diff } = run.written
@@ -124,6 +127,14 @@ export function RunScreen({
   readonly onBack: () => void
 }) {
   const { metric, runs, guards, best, noise, score, up, entry } = experiment
+  const [whole, setWhole] = useState(false)
+  const along = (
+    <Curves
+      experiment={experiment}
+      runs={[run]}
+      faint={runs.filter((each) => each !== run).slice(-20)}
+    />
+  )
   const at = runs.indexOf(run)
   const before = runs[at - 1]
   const after = runs[at + 1]
@@ -136,14 +147,15 @@ export function RunScreen({
     was !== undefined &&
     Object.keys(parts).some((name) => Object.hasOwn(was, name))
   const tone = !run.clear ? "sub" : better(up, run.change ?? 0, 0) ? "good" : "bad"
-  const change = (
-    <section className="card">
-      <div className="cardhead">
-        <h2>What changed</h2>
-      </div>
-      <Change run={run} />
-    </section>
-  )
+  const change =
+    run.written.files === undefined && run.written.diff === undefined ? null : (
+      <section className="card">
+        <div className="cardhead">
+          <h2>What changed</h2>
+        </div>
+        <Change run={run} />
+      </section>
+    )
   return (
     <section className="view" aria-label={`Run ${run.n}`}>
       <div className="crumb">
@@ -214,7 +226,9 @@ export function RunScreen({
           </button>
         )}
       </header>
-      {run.open ? null : <p className="why">{whyOf(run)}</p>}
+      {run.open || run.why === "" || justUp(run.why) ? null : (
+        <p className="why">{whyOf(run)}</p>
+      )}
       <div className="stack gap">
         {run.open ? (
           <>
@@ -263,16 +277,13 @@ export function RunScreen({
                     {noise === 0 && run.interval === undefined
                       ? "Nobody has measured how far luck alone moves it."
                       : run.clear
-                        ? `More than luck explains (±${sized(metric, Math.max(noise, run.interval ?? 0))}).`
+                        ? ""
                         : `Luck alone moves it by ±${sized(metric, Math.max(noise, run.interval ?? 0))}.`}
                   </p>
                 )}
                 {guards.map((guard) => (
                   <GuardMeter key={guard.id} guard={guard} value={measured(run, guard)} />
                 ))}
-                {entry.plan?.measuredOn === undefined ? null : (
-                  <p className="sub small above">Measured on {entry.plan.measuredOn}.</p>
-                )}
               </section>
               {split ? (
                 <section className="card">
@@ -290,56 +301,62 @@ export function RunScreen({
               )}
             </div>
             <Pieces experiment={experiment} runs={[run.parent, run]} />
-            <Moved run={run} />
-            {split ? change : null}
+            <div className="duo">
+              <Moved run={run} />
+              {split ? change : null}
+            </div>
           </>
         )}
         {(run.written.curve?.length ?? 0) < 2 ? null : (
           <section className="card">
             <div className="cardhead">
               <h2>Along the way</h2>
+              <Widen onClick={() => setWhole(true)} />
             </div>
-            <Curves
-              experiment={experiment}
-              runs={[run]}
-              faint={runs.filter((each) => each !== run).slice(-20)}
-            />
+            <Tall.Provider value={190}>{along}</Tall.Provider>
+            {whole ? (
+              <Whole title="Along the way" onClose={() => setWhole(false)}>
+                {along}
+              </Whole>
+            ) : null}
           </section>
         )}
-        <section className="card">
-          <details className="plainer">
-            <summary>
-              {chain.length === 0
-                ? "Built on the start, with nothing kept before it"
-                : `Everything it is built on, ${counted(chain.length, "change")}`}
-            </summary>
-            {chain.length === 0 ? null : (
-              <ol className="steps">
-                {chain.map((each) => (
-                  <li key={each.n}>
-                    <button
-                      type="button"
-                      className="wide"
-                      onClick={() => go({ at: "run", run: each.n })}
-                    >
-                      <Face
-                        name={each.agent?.name ?? ""}
-                        leads={each.agent?.leads ?? true}
-                        size={20}
-                      />
-                      <span className="clip">{each.title}</span>
-                      <span className="num good">
-                        {metric === undefined || each.change === undefined
-                          ? ""
-                          : signed(metric, each.change)}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </details>
-        </section>
+        {chain.length === 0 ? null : (
+          <section className="card">
+            <details className="plainer">
+              <summary>
+                {chain.length === 0
+                  ? "Built on the start, with nothing kept before it"
+                  : `Everything it is built on, ${counted(chain.length, "change")}`}
+              </summary>
+              {chain.length === 0 ? null : (
+                <ol className="steps">
+                  {chain.map((each) => (
+                    <li key={each.n}>
+                      <button
+                        type="button"
+                        className="wide"
+                        onClick={() => go({ at: "run", run: each.n })}
+                      >
+                        <Face
+                          name={each.agent?.name ?? ""}
+                          leads={each.agent?.leads ?? true}
+                          size={20}
+                        />
+                        <span className="clip">{each.title}</span>
+                        <span className="num good">
+                          {metric === undefined || each.change === undefined
+                            ? ""
+                            : signed(metric, each.change)}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </details>
+          </section>
+        )}
       </div>
     </section>
   )

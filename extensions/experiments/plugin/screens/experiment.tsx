@@ -4,7 +4,7 @@ import { useState } from "react"
 import { placeWords } from "../machines.ts"
 import type { RecordProblem } from "../notebook.ts"
 import type { Answer, Store } from "../store.ts"
-import { short, type Experiment } from "../view.ts"
+import { nearness, short, type Experiment } from "../view.ts"
 import { AgentScreen, AgentsTab } from "./agents.tsx"
 import { Art } from "./art.tsx"
 import { Asks } from "./asks.tsx"
@@ -14,11 +14,6 @@ import { Back, ChatIcon, Confirm, Icon, Pill, Trouble, useAction } from "./parts
 import type { Go, Inside, Tab } from "./place.ts"
 import { CompareScreen, RunScreen } from "./run.tsx"
 import { firstTable, RunsTable } from "./runs.tsx"
-import { PlanDocument } from "./setup.tsx"
-import { nearness } from "../view.ts"
-
-/** A title is often the goal's own words: said once is enough. */
-const plain = (text: string) => text.trim().replace(/[.!]$/, "")
 
 function Problems({
   problems,
@@ -86,13 +81,13 @@ function Halted({
         <p>
           <b>{state === "paused" ? "Paused" : "Nobody is working on this right now"}</b>
         </p>
-        <p className="sub">
-          {state === "paused"
-            ? "Its agents are stopped, and the time is not counted."
-            : live.length > 0
+        {state === "paused" ? null : (
+          <p className="sub">
+            {live.length > 0
               ? "Its agents stopped before a run was finished. Their chats may say why."
               : "Its agents came to rest without saying that it is over."}
-        </p>
+          </p>
+        )}
         <Trouble of={resume.trouble} />
       </div>
       <button
@@ -120,8 +115,8 @@ export function ExperimentScreen({
   readonly now: number
   readonly inside: Inside
   readonly go: Go
-  /** To every experiment. */
-  readonly onList: () => void
+  /** To every experiment, where this one has no tab of its own. */
+  readonly onList: (() => void) | undefined
   /** To where this was opened from. */
   readonly onBack: () => void
   readonly store: Store
@@ -131,6 +126,7 @@ export function ExperimentScreen({
   const [table, setTable] = useState(firstTable)
   const [asking, setAsking] = useState<"end" | "remove" | "rent" | undefined>()
   const chat = useAction(() => store.openChat(about.chat))
+  const plan = useAction(() => store.openPlan(entry))
   const pause = useAction(() => store.pause(entry))
   const resume = useAction(() => store.resume(entry, false))
   /** Going on needs a new machine, which costs money: that is asked first. */
@@ -179,14 +175,6 @@ export function ExperimentScreen({
         />
       )
   }
-  if (inside.at === "plan" && entry.document !== undefined)
-    return (
-      <section className="view new planpage" aria-label="The plan">
-        <Back to={about.title} onBack={onBack} />
-        <PlanDocument experiment={experiment} written={entry.document} />
-      </section>
-    )
-
   const tab: Tab =
     inside.at === "agents" || inside.at === "approaches" || inside.at === "runs"
       ? inside.at
@@ -196,21 +184,18 @@ export function ExperimentScreen({
   const gap = short(experiment)
   return (
     <section className="view" aria-label={about.title}>
-      <Back to="Experiments" onBack={onList} />
+      {onList === undefined ? null : <Back to="Experiments" onBack={onList} />}
       <header className="head">
         <div className="who id">
           <Art id={entry.id} progress={nearness(experiment)} className="thumb lg" />
           <div>
-            <h1>{about.title}</h1>
-            {plain(about.goal) !== plain(about.title) && (
-              <p className="goal">{about.goal}</p>
-            )}
+            <h1 title={about.goal}>{about.title}</h1>
           </div>
         </div>
         {state === "broken" ? null : (
           <div className="acts">
             {entry.document === undefined ? null : (
-              <button type="button" className="quiet" onClick={() => go({ at: "plan" })}>
+              <button type="button" className="quiet" onClick={() => void plan.run()}>
                 <Icon name="document" />
                 Plan
               </button>
@@ -249,22 +234,35 @@ export function ExperimentScreen({
           </div>
         )}
       </header>
-      <Trouble of={chat.trouble ?? pause.trouble ?? resume.trouble} />
-      {state === "broken" ? null : (
+      <Trouble of={chat.trouble ?? plan.trouble ?? pause.trouble ?? resume.trouble} />
+      {state === "broken" ? (
+        <p className="sub" role="status">
+          This experiment can't be read any more. Its card in the list has a menu to
+          delete it.
+        </p>
+      ) : (
         <div className="bar">
           <Pill
             tabs
             label="View"
             value={tab}
-            options={(Object.keys(tabNames) as Tab[]).map((id) => ({
-              id,
-              name: tabNames[id],
-              ...(id === "agents"
-                ? { count: members.length }
-                : id === "runs"
-                  ? { count: runs.length }
-                  : {}),
-            }))}
+            options={(Object.keys(tabNames) as Tab[])
+              .filter(
+                (id) =>
+                  id === tab ||
+                  (id === "runs"
+                    ? runs.length > 0
+                    : id !== "approaches" || experiment.approaches.length > 0),
+              )
+              .map((id) => ({
+                id,
+                name: tabNames[id],
+                ...(id === "agents"
+                  ? { count: members.length }
+                  : id === "runs"
+                    ? { count: runs.length }
+                    : {}),
+              }))}
             onChange={(at) => go({ at })}
           />
           <span className="state">
@@ -321,6 +319,7 @@ export function ExperimentScreen({
             questions={questions}
             lead={members[0]?.name ?? "The lead"}
             onAnswer={answer}
+            onFolder={store.pickFolder}
           />
         )}
         <Halted
@@ -361,34 +360,15 @@ export function ExperimentScreen({
           onLimit={(next) => store.limit(entry, next)}
         />
       )}
-      <footer className="foot">
-        {entry.problems.length === 0 ? null : (
+      {entry.problems.length === 0 ? null : (
+        <footer className="foot">
           <Problems
             key={entry.problemsRevision}
             problems={entry.problems}
             onRepair={() => store.repair(entry)}
           />
-        )}
-        {asking === "remove" ? (
-          <Confirm
-            title="Delete this experiment?"
-            yes="Delete"
-            no="Keep"
-            onYes={async () => {
-              await store.remove(entry)
-              onList()
-            }}
-            onNo={() => setAsking(undefined)}
-          >
-            Its agents stop and its results are deleted. The chats stay in the Experiments
-            project.
-          </Confirm>
-        ) : (
-          <button type="button" className="quiet" onClick={() => setAsking("remove")}>
-            Delete experiment
-          </button>
-        )}
-      </footer>
+        </footer>
+      )}
     </section>
   )
 }

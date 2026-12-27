@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest"
 
 import { computeOf, type Compute, type Nessa } from "./host.ts"
 import { examples } from "./brief.ts"
-import { entries, root, type Limits } from "./notebook.ts"
+import type { Place } from "./machines.ts"
+import { entries, root, unanswered, type Limits } from "./notebook.ts"
 import { defaultSettings, settingsOf } from "./settings.ts"
-import { experimentStore, Failed, type Store } from "./store.ts"
+import { experimentStore, Failed, type NewExperiment, type Store } from "./store.ts"
 
 class Refusal extends Error {
   constructor(readonly code: string) {
@@ -126,6 +127,7 @@ function nessa(
       hear({ projectId: "ch_aaaaaaaaaa" })
       return () => undefined
     },
+    pick: async () => null,
     refusal: (cause) => (cause instanceof Refusal ? cause.code : undefined),
     open: ({ sessionId }) => answer("open", { sessionId }),
     client: {
@@ -167,7 +169,7 @@ function opened(host: Nessa, clock = { now: 1_000_000 }) {
 
 const quiet = () => new Promise((resolve) => setTimeout(resolve, 0))
 const listed = (store: Store) => entries(store.shown().records ?? new Map())
-const made = { goal: "G" }
+const made: NewExperiment = { goal: "G", lead: {}, helpers: [], limits: {} }
 
 describe("the plugin's store", () => {
   it("creates the experiment, its chat and its first message, and shows it", async () => {
@@ -219,20 +221,61 @@ describe("the plugin's store", () => {
       if (method === "sessions.create" && asked === 1) return "agent_not_configured"
       return method === "sessions.send" ? "request_reused" : undefined
     })
-    const { store } = opened(host)
+    const { sessions } = host.client
+    const { store } = opened({
+      ...host,
+      client: {
+        ...host.client,
+        sessions: {
+          ...sessions,
+          get: async () => ({
+            messages: calls
+              .filter((each) => each.method === "sessions.send")
+              .map((each) => ({ turnId: each.params.turnId, status: "completed" })),
+          }),
+        },
+      },
+    })
     store.watch()
-    await store.create({ ...made, agent: "kiro" }, defaultSettings)
+    await store.create({ ...made, lead: { agent: "kiro" } }, defaultSettings)
     await quiet()
     const [entry] = listed(store)
     if (entry === undefined) throw new Error("the experiment is not listed")
     await store.start(entry, { ...defaultSettings, agent: "codex" })
     await quiet()
     expect(listed(store)[0]?.about.started).toBe(true)
+    expect(calls.filter((each) => each.method === "sessions.send")).toHaveLength(1)
     expect(
       calls
         .filter((each) => each.method === "sessions.create")
         .map((each) => each.params.agent),
     ).toEqual(["kiro", "kiro"])
+  })
+
+  it("gives a folder picked before its lead was told with the goal, as a new message", async () => {
+    const { host, calls, arrived } = nessa((method, asked) =>
+      method === "sessions.send" && asked === 1 ? "agent_not_configured" : undefined,
+    )
+    const { store } = opened(host)
+    store.watch()
+    await store.create(made, defaultSettings)
+    await quiet()
+    const now = () => {
+      const [entry] = listed(store)
+      if (entry === undefined) throw new Error("the experiment is not listed")
+      return entry
+    }
+    await store.moveTo(now(), "/code/app")
+    expect(arrived).toEqual([])
+    await store.start(now(), defaultSettings)
+    expect(now().about).toMatchObject({ started: true, folder: "/code/app" })
+    expect(arrived).toEqual([expect.stringContaining("## Where to work\n/code/app")])
+    const ids = calls
+      .filter((each) => each.method === "sessions.send")
+      .map((each) => each.params.requestId)
+    expect(ids).toHaveLength(3)
+    expect(ids[1]).toBe(ids[0])
+    expect(ids[2]).not.toBe(ids[0])
   })
 
   it("refuses what is too long before anything is made", async () => {
@@ -327,21 +370,92 @@ describe("the plugin's store", () => {
     expect(calls.some((each) => each.method === "sessions.send")).toBe(false)
   })
 
-  it("uses saved settings at once, and refuses a save over someone else's", async () => {
+  it("keeps each changed setting over the ones that were kept before", async () => {
     let down = false
     const { host } = nessa((method) =>
       down && method === "records.list" ? "too_many_requests" : undefined,
     )
     const { store } = opened(host)
+    await expect(store.prefer({ layout: "list" })).rejects.toBeInstanceOf(Failed)
     store.watch()
     await quiet()
     down = true
-    const saved = await store.save({ runs: 5, instructions: "new" }, 0)
-    expect(settingsOf(store.shown().records ?? new Map()).instructions).toBe("new")
-    await expect(store.save(defaultSettings, 0)).rejects.toMatchObject({
+    await Promise.all([
+      store.prefer({ instructions: "new" }),
+      store.prefer({ layout: "list" }),
+      store.prefer({ helpers: [{ count: 300 }] }),
+    ])
+    expect(settingsOf(store.shown().records ?? new Map())).toEqual({
+      instructions: "new",
+      layout: "list",
+      helpers: [{ count: 300 }],
+    })
+  })
+
+  it("says when settings were changed in another window, and keeps the next change", async () => {
+    let moved = true
+    const { host } = nessa((method) =>
+      moved && method === "record.write" ? "revision_moved" : undefined,
+    )
+    const { store } = opened(host)
+    store.watch()
+    await quiet()
+    await expect(store.prefer({ layout: "list" })).rejects.toMatchObject({
       code: "revision_moved",
     })
-    await store.save(defaultSettings, saved)
+    moved = false
+    await store.prefer({ layout: "grid" })
+    expect(settingsOf(store.shown().records ?? new Map()).layout).toBe("grid")
+  })
+
+  it("has the person pick in Nessa's own windows, and takes a closed one for nothing", async () => {
+    const { host } = nessa()
+    const asked: unknown[] = []
+    const answers = [
+      { machine: "m", machineName: "This Mac", path: "/code/app" },
+      { provider: "p", modelId: "big", level: "high", name: "Big", agent: "codex" },
+      null,
+      null,
+    ]
+    const pick = async (what: unknown) => {
+      asked.push(what)
+      return answers[asked.length - 1]
+    }
+    const { store } = opened({ ...host, pick: pick as Nessa["pick"] })
+    expect(await store.pickFolder("Where?")).toBe("/code/app")
+    const picked = await store.pickModel({ agent: "claude" })
+    expect(picked).toEqual({
+      agent: "codex",
+      provider: "p",
+      model: "big",
+      modelName: "Big",
+      effort: "high",
+    })
+    expect(await store.pickModel(picked ?? {})).toBeUndefined()
+    expect(await store.pickFolder("Where?")).toBeUndefined()
+    expect(asked.slice(0, 3)).toEqual([
+      { kind: "folder", asks: "Where?", here: true },
+      { kind: "model" },
+      { kind: "model", value: { provider: "p", modelId: "big", level: "high" } },
+    ])
+  })
+
+  it("opens a place in a tab of its own, and says when there is none to be had", async () => {
+    const { host } = nessa()
+    const tabs: unknown[] = []
+    const withTabs = (openTab: (tab: unknown) => Promise<unknown>): Nessa => ({
+      ...host,
+      client: { ...host.client, window: { openTab } },
+    })
+    expect(
+      await opened(withTabs(async (tab) => tabs.push(tab))).store.openTab("x1", "One"),
+    ).toBe(true)
+    expect(tabs).toEqual([{ kind: "view", at: "x1", title: "One" }])
+    expect(await opened(host).store.openTab("x1", "One")).toBe(false)
+    const refusing = withTabs(async () => {
+      throw new Refusal("plugin_tabs_off")
+    })
+    expect(await opened(refusing).store.openTab("x1", "One")).toBe(false)
   })
 
   it("deletes what an agent writes after its experiment is gone", async () => {
@@ -373,7 +487,7 @@ describe("the plugin's store", () => {
     store.watch()
     const { id } = await store.create(made, defaultSettings)
     await host.client.records.set({ key: `${root}${id}/notes/1`, json: "{}" })
-    await store.save(defaultSettings, 0)
+    await store.prefer({ layout: "list" })
     await quiet()
     const [entry] = listed(store)
     if (entry === undefined) throw new Error("the experiment is not listed")
@@ -394,6 +508,7 @@ async function underway(
     readonly running: boolean
     readonly createdAtMs?: number
   }[],
+  place?: Place,
 ) {
   const clock = { now: 1_000_000 }
   const refused = new Map<string, string | (() => string | undefined)>()
@@ -427,7 +542,15 @@ async function underway(
   }
   const { store, later } = opened(host, clock)
   store.watch()
-  const { id } = await store.create(made, defaultSettings)
+  const { id } = await store.create(
+    {
+      ...made,
+      helpers: [{ count: 1, name: "Wren" }],
+      limits,
+      ...(place === undefined ? {} : { place }),
+    },
+    defaultSettings,
+  )
   await quiet()
   const now = () => {
     const [entry] = listed(store)
@@ -451,8 +574,6 @@ async function underway(
     fake.calls
       .filter((each) => each.method === "turns.stop")
       .map((each) => `${String(each.params.sessionId)} ${String(each.params.turnId)}`)
-  await store.choose(now(), [{ name: "Wren" }])
-  await store.plan(now(), limits)
   await say("plan", { ...examples.plan, baseline: examples.baseline })
   await say("document", examples.document)
   await pass(1)
@@ -482,11 +603,75 @@ describe("an experiment from its goal to its end", () => {
   it("goes step by step, and tells the lead at each", async () => {
     const { store, now, sent } = await underway({ runs: 3 }, () => [])
     expect(now().about).toMatchObject({ step: "plan", limits: { runs: 3 } })
-    expect(sent().at(-1)?.params.text).toContain("Write the plan now")
+    expect(sent().at(-1)?.params.text).toContain("## The plan")
     await store.approve(now())
     expect(sent().at(-1)?.params.text).toContain("approved the plan")
     expect(now().about.step).toBeUndefined()
     expect(now().about.clock).toEqual({ spent: 0, since: 1_060_000 })
+  })
+
+  it("keeps what is chosen before the plan is approved, and tells the lead with it", async () => {
+    const { store, now, sent } = await underway({ runs: 3 }, () => [], boat)
+    await store.choose(now(), { limits: { runs: 7 }, helpers: [{ count: 40 }] })
+    expect(now().about).toMatchObject({
+      limits: { runs: 7 },
+      helpers: [{ count: 40 }],
+      place: boat,
+    })
+    await store.choose(now(), { place: null })
+    expect(now().about.place).toBeUndefined()
+    const told = sent().length
+    await store.approve(now())
+    expect(sent()).toHaveLength(told + 1)
+    expect(sent().at(-1)?.params.text).toContain("7 runs are done")
+    expect(sent().at(-1)?.params.text).toContain("You lead 40 helpers. ")
+  })
+
+  it("works in the folder that was picked, as an answer or later", async () => {
+    const { store, now, sent, say, pass } = await underway({}, () => [])
+    await say("questions/1", examples.folder)
+    await pass(1)
+    const [question] = unanswered(now())
+    if (question === undefined) throw new Error("nothing is asked")
+    await store.answer(now(), [{ question, text: "/code/app", folder: "/code/app" }])
+    expect(now().about.folder).toBe("/code/app")
+    expect(unanswered(now())).toEqual([])
+    expect(sent().at(-1)?.params.text).toContain("/code/app")
+    await store.moveTo(now(), "/code/web")
+    expect(now().about.folder).toBe("/code/web")
+    expect(sent().at(-1)?.params.text).toContain("Work in /code/web")
+  })
+
+  it("asks for a plan again, and for a change to it, and starts nothing", async () => {
+    const { store, now, sent } = await underway({}, () => [])
+    await store.plan(now())
+    expect(sent().at(-1)?.params.text).toContain("The plan is not written yet")
+    await store.changePlan(now(), "Use fewer questions")
+    expect(sent().at(-1)?.params.text).toContain("Use fewer questions")
+    expect(now().about).toMatchObject({ step: "plan" })
+    expect(now().about.clock).toBeUndefined()
+  })
+
+  it("shows the plan as the document its lead published", async () => {
+    const all = await underway({}, () => [])
+    await expect(all.store.openPlan(all.now())).rejects.toBeInstanceOf(Failed)
+    const tabs: unknown[] = []
+    const { host } = all
+    const { store } = opened({
+      ...host,
+      client: {
+        ...host.client,
+        window: { openTab: async (tab) => tabs.push(tab) },
+      },
+    })
+    await store.openPlan(all.now())
+    expect(tabs).toEqual([
+      {
+        kind: "artifact",
+        sessionId: all.now().about.chat,
+        artifactId: examples.document.artifact,
+      },
+    ])
   })
 
   it("shows the lead at work as soon as it was told, before Nessa lists it so", async () => {
@@ -816,13 +1001,7 @@ const boat = {
 
 describe("an experiment on a rented machine", () => {
   const rented = async (limits: Limits = {}) => {
-    const all = await underway({}, () => [])
-    await all.store.back(all.now(), "limits")
-    await all.store.plan(all.now(), limits, boat)
-    await all.say("plan", { ...examples.plan, baseline: examples.baseline })
-    await all.say("document", examples.document)
-    await all.pass(1)
-    return all
+    return underway(limits, () => [], boat)
   }
   const calledFor = (all: Awaited<ReturnType<typeof rented>>, method: string) =>
     all.calls.filter((each) => each.method === method)
@@ -1146,8 +1325,7 @@ describe("an experiment on a rented machine", () => {
       if (entry === undefined) throw new Error("nothing is listed")
       return entry
     }
-    await again.store.back(now(), "limits")
-    await again.store.plan(now(), {})
+    await again.store.choose(now(), { place: null })
     await again.store.approve(now())
     expect(all.machines.size).toBe(0)
   })

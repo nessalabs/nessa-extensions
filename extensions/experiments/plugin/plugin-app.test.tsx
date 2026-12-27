@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { examples } from "./brief.ts"
@@ -31,7 +31,11 @@ const shape = {
 const plan = { ...examples.plan, baseline: examples.baseline }
 const worse = { ...examples.run, outcome: "rejected", score: 60, summary: "Longer rules" }
 
-function storeOf(parts: Readonly<Record<string, unknown>>, trouble?: string) {
+function storeOf(
+  parts: Readonly<Record<string, unknown>>,
+  trouble?: string,
+  said: Partial<Shown> = {},
+) {
   const shown: Shown = {
     records: new Map(
       Object.entries(parts).map(([part, value], index) => {
@@ -43,6 +47,7 @@ function storeOf(parts: Readonly<Record<string, unknown>>, trouble?: string) {
     trouble,
     machines: new Map(),
     stuck: new Map<string, string>(),
+    ...said,
   }
   const nothing = async () => undefined
   return {
@@ -52,11 +57,16 @@ function storeOf(parts: Readonly<Record<string, unknown>>, trouble?: string) {
     create: vi.fn<Store["create"]>(async () => ({ id: "x1", trouble: undefined })),
     start: vi.fn<Store["start"]>(nothing),
     choose: vi.fn<Store["choose"]>(nothing),
-    back: vi.fn<Store["back"]>(nothing),
+    pickFolder: vi.fn<Store["pickFolder"]>(nothing),
+    pickModel: vi.fn<Store["pickModel"]>(nothing),
+    /** As in a Nessa without tabs, unless a test says otherwise. */
+    openTab: vi.fn<Store["openTab"]>(async () => false),
+    moveTo: vi.fn<Store["moveTo"]>(nothing),
     rentals: vi.fn<Store["rentals"]>(async () => noRentals),
     giveBack: vi.fn<Store["giveBack"]>(nothing),
     plan: vi.fn<Store["plan"]>(nothing),
     answer: vi.fn<Store["answer"]>(nothing),
+    openPlan: vi.fn<Store["openPlan"]>(nothing),
     changePlan: vi.fn<Store["changePlan"]>(nothing),
     approve: vi.fn<Store["approve"]>(nothing),
     tell: vi.fn<Store["tell"]>(nothing),
@@ -68,28 +78,62 @@ function storeOf(parts: Readonly<Record<string, unknown>>, trouble?: string) {
     resume: vi.fn<Store["resume"]>(nothing),
     openChat: vi.fn<Store["openChat"]>(nothing),
     remove: vi.fn<Store["remove"]>(nothing),
-    save: vi.fn<Store["save"]>(async () => 1),
+    prefer: vi.fn<Store["prefer"]>(nothing),
   } satisfies Store
 }
 const clock = { now: () => now, after: () => () => undefined }
-const show = (store: Store) => render(<PluginApp store={store} clock={clock} />)
+const show = (store: Store, at?: string) =>
+  render(<PluginApp store={store} clock={clock} newId={() => "new-1"} at={at} />)
 const press = (name: string | RegExp) =>
   fireEvent.click(screen.getByRole("button", { name }))
-const open = () => press(/Raise the pass rate/)
 const pressed = async (name: string | RegExp) => {
   press(name)
   await act(async () => undefined)
 }
-
+const open = () => pressed(/^Raise the pass rate/)
+const type = (name: string | RegExp, value: string) =>
+  fireEvent.change(screen.getByLabelText(name), { target: { value } })
 const choose = (menu: string | RegExp, option: string) => {
   fireEvent.click(screen.getByRole("combobox", { name: menu }))
   fireEvent.click(screen.getByRole("option", { name: option }))
 }
+const isOff = (name: string | RegExp) =>
+  screen.getByRole<HTMLButtonElement>("button", { name }).disabled
+const { clock: _clock, ...before } = about
+/** One whose plan waits for the person. */
+const planned = {
+  about: { ...before, step: "plan", limits: { runs: 5 } },
+  plan: examples.plan,
+  document: examples.document,
+}
+const resting = { chats: new Map([["chat-1", { running: false, waiting: false }]]) }
+const boat = { cloud: "boat", shape: "default", what: "4 CPUs", hours: 10, rate: 0.05 }
 
 describe("the Experiments plugin", () => {
-  it("opens an experiment, a run in it, and goes back the way it came", () => {
+  it("opens an experiment in a tab of its own, and the list stays", async () => {
+    const store = storeOf({ about, plan })
+    store.openTab.mockResolvedValue(true)
+    show(store)
+    await open()
+    expect(store.openTab.mock.calls).toEqual([["x1", about.title]])
+    expect(screen.getByRole("heading", { name: "Experiments" })).toBeTruthy()
+    await pressed("New experiment")
+    await pressed("Settings")
+    expect(store.openTab.mock.calls.slice(1)).toEqual([
+      ["new-1", "New experiment"],
+      ["settings", "Settings"],
+    ])
+  })
+
+  it("has no way back to the list in a tab of its own", () => {
+    show(storeOf({ about, plan }), "x1")
+    expect(screen.getByRole("heading", { name: about.title })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Experiments" })).toBeNull()
+  })
+
+  it("opens within the page where Nessa has no tabs, and goes back the way it came", async () => {
     show(storeOf({ about, plan, "runs/1": examples.run }))
-    open()
+    await open()
     fireEvent.click(screen.getByRole("tab", { name: /Runs/ }))
     expect(screen.getByRole("table")).toBeTruthy()
     press("Show run 1")
@@ -103,23 +147,22 @@ describe("the Experiments plugin", () => {
     expect(screen.getByRole("heading", { name: "Experiments" })).toBeTruthy()
   })
 
-  it("finds and filters experiments, and keeps that while one is open", () => {
+  it("finds and filters experiments, and keeps that while one is open", async () => {
     show(storeOf({ about }))
     const find = () => screen.getByRole<HTMLInputElement>("searchbox")
     fireEvent.change(find(), { target: { value: "pass" } })
-    open()
+    await open()
     press("Experiments")
     expect(find().value).toBe("pass")
     fireEvent.change(find(), { target: { value: "nothing like it" } })
-    expect(screen.queryByRole("button", { name: /Raise the pass rate/ })).toBeNull()
+    expect(screen.queryByRole("button", { name: /^Raise the pass rate/ })).toBeNull()
     press("Show all")
-    expect(screen.getByRole("button", { name: /Raise the pass rate/ })).toBeTruthy()
+    expect(screen.getByRole("button", { name: /^Raise the pass rate/ })).toBeTruthy()
   })
 
   it("closes a menu that is pressed again, also where a press takes the focus away", () => {
     show(storeOf({ about }))
-    press("Settings")
-    const menu = screen.getByRole("combobox", { name: "Led by" })
+    const menu = screen.getByRole("combobox", { name: "Order" })
     const pressAsSafari = () => {
       if (fireEvent.mouseDown(menu)) act(() => menu.blur())
       fireEvent.click(menu)
@@ -132,25 +175,67 @@ describe("the Experiments plugin", () => {
     expect(screen.getByRole("listbox")).toBeTruthy()
   })
 
-  it("shows cards or a list, and keeps the choice with the settings", async () => {
+  it("closes a panel that is pressed again", () => {
+    show(storeOf({ about }), "settings")
+    press(/2 helpers/)
+    expect(screen.getByRole("textbox", { name: "How many" })).toBeTruthy()
+    press(/2 helpers/)
+    expect(screen.queryByRole("textbox", { name: "How many" })).toBeNull()
+  })
+
+  it("shows cards or a list, and keeps the choice", async () => {
     const store = storeOf({ about })
-    store.save.mockRejectedValueOnce(new Failed("Nessa is busy."))
+    store.prefer.mockRejectedValueOnce(new Failed("Nessa is busy."))
     show(store)
     await pressed("List")
     expect(
       screen.getByRole("button", { name: "List" }).getAttribute("aria-pressed"),
     ).toBe("true")
     await pressed("Grid")
-    expect(store.save.mock.calls.map(([settings]) => settings.layout)).toEqual([
-      "list",
-      "grid",
+    expect(store.prefer.mock.calls).toEqual([[{ layout: "list" }], [{ layout: "grid" }]])
+  })
+
+  it("keeps the settings as they are changed, together", async () => {
+    const later: (() => void)[] = []
+    const store = storeOf({ about })
+    store.pickModel.mockResolvedValue({ agent: "codex", model: "big", modelName: "Big" })
+    render(
+      <PluginApp
+        store={store}
+        clock={{
+          now: () => now,
+          after: (ms, run) => {
+            if (ms === 500) later.push(run)
+            return () => void (ms === 500 && later.splice(later.indexOf(run), 1))
+          },
+        }}
+        newId={() => "new-1"}
+        at="settings"
+      />,
+    )
+    await pressed("Led by: Nessa's default")
+    type("Told to every new experiment", "Never push to main.")
+    expect(store.prefer).not.toHaveBeenCalled()
+    expect(later).toHaveLength(1)
+    await act(async () => later[0]?.())
+    expect(store.prefer.mock.calls).toEqual([
+      [
+        {
+          agent: "codex",
+          model: "big",
+          modelName: "Big",
+          instructions: "Never push to main.",
+        },
+      ],
     ])
-    expect(store.save.mock.lastCall?.[0]).toMatchObject({ runs: 20, instructions: "" })
+    expect(screen.getByRole("status").textContent).toBe("Saved")
+    type("Told to every new experiment", "x")
+    cleanup()
+    expect(store.prefer.mock.lastCall).toEqual([{ instructions: "x" }])
   })
 
   it("compares the runs a person picks", () => {
-    show(storeOf({ about, plan, "runs/1": examples.run, "runs/2": worse }))
-    open()
+    show(storeOf({ about, plan, "runs/1": examples.run, "runs/2": worse }), "x1")
     fireEvent.click(screen.getByRole("tab", { name: /Runs/ }))
     fireEvent.click(screen.getByRole("checkbox", { name: "Compare run 1" }))
     expect(screen.queryByRole("button", { name: "Compare" })).toBeNull()
@@ -160,9 +245,9 @@ describe("the Experiments plugin", () => {
     expect(screen.getByText(/Run 1 is better than run 2/)).toBeTruthy()
   })
 
-  it("takes the place the lead suggests, or another one, with its cost", async () => {
+  it("offers to rent what the lead suggests, and rents nothing unasked", async () => {
     const place = { where: "boat", size: "default", hours: 10, why: "It is long." }
-    const store = storeOf({ about: { ...about, step: "limits" }, place })
+    const store = storeOf({ ...planned, place })
     store.rentals.mockResolvedValue({
       allowed: true,
       connected: new Set(["boat"]),
@@ -173,47 +258,30 @@ describe("the Experiments plugin", () => {
         { ...shape, cloud: "modal", shape: "A10x1", gpu: "A10", gpus: 1, rate: 1.1 },
       ],
     })
-    show(store)
-    await pressed(/Raise the pass rate/)
-    const boat = screen.getByRole("radio", { name: /Boat/ })
-    expect(boat.getAttribute("aria-checked")).toBe("true")
-    expect(boat.textContent).toContain("Suggested")
-    const details = screen.getByText(/checked December 23, 2026/)
-    expect(details.hidden).toBe(true)
-    await pressed("$0.50*")
-    expect(details.hidden).toBe(false)
-    const write = () =>
-      screen.getByRole<HTMLButtonElement>("button", { name: "Write the plan" })
-    fireEvent.click(screen.getByRole("radio", { name: /A GPU/ }))
-    expect(screen.getByText(/Connect Modal first/)).toBeTruthy()
-    expect(write().disabled).toBe(true)
-    fireEvent.click(boat)
-    fireEvent.change(screen.getByRole("textbox", { name: /Hours/ }), {
-      target: { value: "3" },
+    show(store, "x1")
+    expect(screen.getByText(/The lead suggests a rented computer/)).toBeTruthy()
+    await pressed(/On this computer/)
+    const panel = screen.getByRole("dialog", { name: "Where it runs" })
+    const kind = (name: RegExp) => within(panel).getByRole("radio", { name })
+    expect(kind(/This computer/).getAttribute("aria-checked")).toBe("true")
+    fireEvent.click(kind(/GPU/))
+    expect(within(panel).getByText(/Connect Modal first/)).toBeTruthy()
+    fireEvent.click(kind(/Boat|computer in the cloud|rented computer/i))
+    await pressed(/On a rented computer/)
+    expect(store.choose.mock.lastCall?.[1].place).toMatchObject({
+      cloud: "boat",
+      shape: "default",
+      hours: 10,
     })
-    await pressed("Write the plan")
-    expect(store.plan.mock.calls[0]?.[2]).toMatchObject({ cloud: "boat", hours: 3 })
-    fireEvent.click(screen.getByRole("radio", { name: /This computer/ }))
-    await pressed("Write the plan")
-    expect(store.plan.mock.calls[1]?.[2]).toBeUndefined()
-  })
-
-  it("runs on this computer, and says how to allow more, when it may not rent", async () => {
-    const store = storeOf({ about: { ...about, step: "limits" } })
-    show(store)
-    await pressed(/Raise the pass rate/)
-    expect(screen.getByText(/Rent machines with your money/)).toBeTruthy()
-    await pressed("Write the plan")
-    expect(store.plan).toHaveBeenCalledOnce()
+    expect(store.approve).not.toHaveBeenCalled()
   })
 
   it("is finished only once its agents were stopped", () => {
     const ended = { at: now, why: "Enough", open: true }
-    show(storeOf({ about: { ...about, clock: { spent: 0 }, ended }, plan }))
-    open()
+    show(storeOf({ about: { ...about, clock: { spent: 0 }, ended }, plan }), "x1")
     expect(screen.getByText(/^Stopping/)).toBeTruthy()
     expect(screen.queryByText(/^Finished/)).toBeNull()
-    expect(screen.getByRole("button", { name: "Go on" })).toHaveProperty("disabled", true)
+    expect(isOff("Go on")).toBe(true)
   })
 
   it("shows its machine, and stops one that nobody works on when asked", async () => {
@@ -227,8 +295,7 @@ describe("the Experiments plugin", () => {
       until: now + 3_600_000,
     }
     const store = storeOf({ about: { ...about, clock: { spent: 0 }, machine }, plan })
-    show(store)
-    open()
+    show(store, "x1")
     expect(screen.getByText("Boat, 4 CPUs")).toBeTruthy()
     expect(screen.getAllByText("$0.50*").length).toBeGreaterThan(0)
     press("Stop the machine")
@@ -243,8 +310,7 @@ describe("the Experiments plugin", () => {
       about: { ...about, clock: { spent: 0 }, ended, place },
       plan,
     })
-    show(store)
-    open()
+    show(store, "x1")
     await pressed("Go on")
     expect(store.resume).not.toHaveBeenCalled()
     expect(screen.getByText(/About \$2(\.00)?\*/)).toBeTruthy()
@@ -254,51 +320,90 @@ describe("the Experiments plugin", () => {
     ])
   })
 
-  it("makes one from a goal", async () => {
-    const store = storeOf({ about: { ...about, step: "team" } })
+  it("begins with the goal while there is no experiment, and with one of the examples", async () => {
+    const store = storeOf({})
     show(store)
-    press("New experiment")
-    const goal = screen.getByRole("textbox", { name: /goal|find out|better/i })
-    fireEvent.change(goal, { target: { value: " Searches answer faster " } })
-    await pressed("Continue")
-    expect(store.create.mock.calls[0]?.[0].goal).toBe("Searches answer faster")
-    expect(screen.getByRole("heading", { name: "Who works on it?" })).toBeTruthy()
+    expect(screen.getByRole("heading", { name: "What should get better?" })).toBeTruthy()
+    expect(isOff("Start")).toBe(true)
+    await pressed(/Make it faster/)
+    await pressed("Start")
+    expect(store.create.mock.calls[0]?.[0]).toMatchObject({
+      goal: expect.stringContaining("Open the app faster"),
+      keep: "The size of the download",
+      lead: {},
+      helpers: [{ count: 2 }],
+      limits: { goal: true, runs: 20 },
+    })
+    expect(store.create.mock.calls[0]?.[2]).toBe("new-1")
   })
 
-  it("stays where a person went while an experiment was being made", async () => {
+  it("makes one from a goal and what was chosen with it, where its tab is", async () => {
     const store = storeOf({ about })
-    let finish: (() => void) | undefined
-    store.create.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          finish = () => resolve({ id: "x1", trouble: undefined })
-        }),
-    )
-    show(store)
-    press("New experiment")
-    fireEvent.change(screen.getByRole("textbox", { name: /goal|find out|better/i }), {
-      target: { value: "B" },
+    store.pickFolder.mockResolvedValue("/code/app")
+    store.pickModel.mockResolvedValue({ agent: "codex", model: "big", modelName: "Big" })
+    show(store, "e5")
+    type("The goal", " Searches answer faster ")
+    await pressed("Folder")
+    await pressed("Led by: Nessa's default")
+    await pressed(/2 helpers/)
+    type("How many", "300")
+    await pressed(/300 helpers/)
+    await pressed("Start")
+    expect(store.create.mock.calls[0]?.[0]).toEqual({
+      goal: "Searches answer faster",
+      folder: "/code/app",
+      lead: { agent: "codex", model: "big", modelName: "Big" },
+      helpers: [{ count: 300 }],
+      limits: { goal: true, runs: 20 },
     })
-    press("Continue")
-    press("Experiments")
-    await act(async () => finish?.())
-    expect(screen.getByRole("heading", { name: "Experiments" })).toBeTruthy()
+    expect(store.create.mock.calls[0]?.[2]).toBe("e5")
+  })
+
+  it("says that an experiment is gone when it is deleted elsewhere", async () => {
+    const store = storeOf({ about, plan })
+    const { rerender } = show(store, "x1")
+    const without = { ...store, shown: storeOf({}).shown }
+    rerender(<PluginApp store={without} clock={clock} newId={() => "new-1"} at="x1" />)
+    expect(screen.getByText("This experiment was deleted.")).toBeTruthy()
+  })
+
+  it("asks for the one folder it needs, picked in Nessa's window or as a link", async () => {
+    const asks = { about: { ...before, step: "plan" }, "questions/1": examples.folder }
+    const store = storeOf(asks)
+    show(store, "x1")
+    const { text } = examples.folder
+    const card = within(screen.getByRole("region", { name: text }))
+    fireEvent.click(card.getByRole("button", { name: "Choose a folder" }))
+    await act(async () => undefined)
+    expect(store.answer).not.toHaveBeenCalled()
+    store.pickFolder.mockResolvedValue("/code/app")
+    fireEvent.click(card.getByRole("button", { name: "Choose a folder" }))
+    await act(async () => undefined)
+    expect(store.pickFolder.mock.lastCall).toEqual([text])
+    await pressed("Paste a link")
+    type("Link to a repository", "github.com/you/app")
+    await pressed("Answer")
+    await pressed("Back")
+    await pressed("You decide")
+    expect(
+      store.answer.mock.calls.map(([, [first]]) => [first?.text, first?.folder]),
+    ).toEqual([
+      ["/code/app", "/code/app"],
+      ["github.com/you/app", undefined],
+      ["You decide.", undefined],
+    ])
   })
 
   it("asks what the agents ask, and answers together", async () => {
     const store = storeOf({
-      about: { ...about, step: "team" },
+      about: { ...before, step: "plan" },
       "questions/1": examples.question,
       "questions/2": { text: "Which phone?" },
     })
-    show(store)
-    open()
-    const send = () => screen.getByRole<HTMLButtonElement>("button", { name: "Answer" })
-    expect(send().disabled).toBe(true)
+    show(store, "x1")
+    expect(isOff("Answer")).toBe(true)
     choose(/^Answer:/, "Both")
-    fireEvent.change(screen.getByLabelText("Your own answer: Which phone?"), {
-      target: { value: "An old one" },
-    })
+    type("Your own answer: Which phone?", "An old one")
     await pressed("Answer")
     expect(store.answer.mock.calls[0]?.[1].map((each) => each.text)).toEqual([
       "Both",
@@ -308,17 +413,13 @@ describe("the Experiments plugin", () => {
 
   it("leaves what is not answered to the lead, and takes a person's own words", async () => {
     const store = storeOf({
-      about: { ...about, step: "team" },
+      about: { ...before, step: "plan" },
       "questions/1": examples.question,
       "questions/2": { text: "Which phone?" },
     })
-    show(store)
-    open()
+    show(store, "x1")
     choose(/^Answer:/, "Something else")
-    fireEvent.change(
-      screen.getByLabelText(`Your own answer: ${examples.question.text}`),
-      { target: { value: "The third" } },
-    )
+    type(`Your own answer: ${examples.question.text}`, "The third")
     expect(screen.getByText(/decides what you leave empty/)).toBeTruthy()
     await pressed("Answer")
     await pressed("You decide")
@@ -330,59 +431,107 @@ describe("the Experiments plugin", () => {
     ])
   })
 
-  it("holds the limits chosen in one menu, with a number for each", async () => {
-    const store = storeOf({ about: { ...about, step: "limits" } })
-    show(store)
-    await pressed(/Raise the pass rate/)
-    const menu = screen.getByRole("combobox", { name: "Stops when" })
-    expect(menu.textContent).toBe("Goal reached, runs done")
-    fireEvent.keyDown(menu, { key: "ArrowDown" })
-    fireEvent.keyDown(menu, { key: "Enter" })
-    fireEvent.keyDown(menu, { key: "ArrowDown" })
-    fireEvent.keyDown(menu, { key: " " })
-    expect(screen.getAllByRole("option", { selected: true })).toHaveLength(2)
-    fireEvent.keyDown(menu, { key: "Escape" })
-    expect(screen.queryByRole("listbox")).toBeNull()
-    expect(menu.textContent).toBe("Money spent, runs done")
-    fireEvent.change(screen.getByLabelText("Dollars"), { target: { value: "5" } })
-    fireEvent.change(screen.getByLabelText("Runs"), { target: { value: "7" } })
-    await pressed("Write the plan")
-    expect(store.plan.mock.calls[0]?.[1]).toEqual({ money: 5, runs: 7 })
+  it("keeps what is chosen in a panel once that is closed", async () => {
+    const store = storeOf(planned)
+    show(store, "x1")
+    await pressed(/At 5 runs/)
+    type("Runs", "7")
+    press("Money: no limit")
+    type("Money", "5")
+    expect(store.choose).not.toHaveBeenCalled()
+    await pressed(/At 7 runs or \$5/)
+    expect(store.choose.mock.calls.map(([, choices]) => choices)).toEqual([
+      { limits: { runs: 7, money: 5 } },
+    ])
   })
 
-  it("starts nothing before the plan is approved", async () => {
-    const store = storeOf({
-      about: { ...about, step: "plan", limits: { runs: 5 } },
-      plan: examples.plan,
-      document: examples.document,
-    })
-    show(store)
-    open()
-    expect(screen.getByText("Nothing runs until you approve.")).toBeTruthy()
-    await pressed("Approve and start")
-    expect(store.approve).toHaveBeenCalledTimes(1)
+  it("tells the lead of another folder", async () => {
+    const store = storeOf(planned, undefined, resting)
+    store.pickFolder.mockResolvedValue("/code/web")
+    show(store, "x1")
+    await pressed("Choose a folder")
+    expect(store.moveTo.mock.lastCall?.[1]).toBe("/code/web")
   })
 
-  it("asks before it stops, and before it deletes", async () => {
+  it("shows the plan as a document, and starts nothing before it is approved", async () => {
+    const store = storeOf(planned, undefined, resting)
+    show(store, "x1")
+    await pressed(/^Plan: /)
+    expect(store.openPlan).toHaveBeenCalledOnce()
+    expect(store.approve).not.toHaveBeenCalled()
+    await pressed("Start experiment")
+    expect(store.approve).toHaveBeenCalledOnce()
+  })
+
+  it("says that starting rents a machine", () => {
+    const { plan: numbers, document } = planned
+    const rented = { ...planned.about, place: boat }
+    show(storeOf({ about: rented, plan: numbers, document }, undefined, resting), "x1")
+    expect(screen.getByRole("button", { name: "Rent and start" })).toBeTruthy()
+  })
+
+  it("can't be started while the lead still writes, and is asked again when it stopped", async () => {
+    const { about: made } = planned
+    show(storeOf({ about: made }), "x1")
+    expect(screen.getByText("The lead is writing the plan")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Start experiment" })).toBeNull()
+    cleanup()
+    const store = storeOf({ about: made }, undefined, resting)
+    show(store, "x1")
+    await pressed("Ask again")
+    expect(store.plan).toHaveBeenCalledOnce()
+  })
+
+  it("asks before it stops, and has no delete on its page", async () => {
     const store = storeOf({ about, plan })
-    show(store)
-    open()
+    show(store, "x1")
+    expect(screen.queryByRole("button", { name: /Delete/ })).toBeNull()
     press("Stop")
     expect(store.end).not.toHaveBeenCalled()
     await pressed("Stop it")
     expect(store.end).toHaveBeenCalledTimes(1)
-    press("Delete experiment")
+  })
+
+  it("is deleted from its card's menu, once that is said again", async () => {
+    const store = storeOf({ about, plan })
+    show(store)
+    press(`More: ${about.title}`)
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }))
     expect(store.remove).not.toHaveBeenCalled()
     await pressed("Delete")
     expect(store.remove).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole("heading", { name: "Experiments" })).toBeTruthy()
+  })
+
+  it("shows who works now, and hundreds a page at a time when asked", () => {
+    const { run: _run, ...resting } = examples.agent
+    const helper = (index: number) => ({
+      ...resting,
+      name: `Helper ${index}`,
+      chat: `c${index}`,
+      ...(index < 3 ? { run: 1 } : { doing: "resting" }),
+    })
+    const all = Object.fromEntries(
+      Array.from({ length: 300 }, (_, index) => [`agents/h${index}`, helper(index)]),
+    )
+    const chats = Array.from(
+      { length: 300 },
+      (_, index) => [`c${index}`, { running: index < 3, waiting: false }] as const,
+    )
+    show(storeOf({ about, plan, ...all }, undefined, { chats: new Map(chats) }), "x1")
+    fireEvent.click(screen.getByRole("tab", { name: /Agents/ }))
+    const listed = () => screen.queryAllByRole("button", { name: /Helper \d+$/ }).length
+    expect(listed()).toBe(3)
+    press(/Show all/)
+    expect(listed()).toBeGreaterThan(3)
+    expect(listed()).toBeLessThan(100)
+    type("Find an agent", "Helper 299")
+    expect(listed()).toBe(1)
   })
 
   it("opens its chat, and says why it could not", async () => {
     const store = storeOf({ about, plan })
     store.openChat.mockRejectedValueOnce(new Failed("It is gone."))
-    show(store)
-    open()
+    show(store, "x1")
     await pressed("Chat")
     expect(screen.getByText("It is gone.")).toBeTruthy()
     await pressed("Chat")
@@ -390,17 +539,18 @@ describe("the Experiments plugin", () => {
     expect(store.openChat.mock.lastCall).toEqual(["chat-1"])
   })
 
-  it("offers only to delete what can no longer be read", () => {
+  it("can still delete what can no longer be read", () => {
+    show(storeOf({ about: { damaged: true } }), "x1")
+    expect(screen.getByText(/can't be read any more/)).toBeTruthy()
+    cleanup()
     show(storeOf({ about: { damaged: true } }))
-    press(/Can't be shown/)
-    expect(screen.getByRole("button", { name: "Delete experiment" })).toBeTruthy()
-    expect(screen.queryByRole("button", { name: "Chat" })).toBeNull()
+    press(/^More: /)
+    expect(screen.getByRole("menuitem", { name: "Delete" })).toBeTruthy()
   })
 
   it("asks the lead to fix what can't be shown", async () => {
     const store = storeOf({ about, plan, "runs/2": { outcome: "won" } })
-    show(store)
-    open()
+    show(store, "x1")
     await pressed("Ask the lead to fix them")
     expect(store.repair).toHaveBeenCalledTimes(1)
     expect(screen.getByText("The lead was asked to write them again.")).toBeTruthy()

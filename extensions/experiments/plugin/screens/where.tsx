@@ -225,7 +225,8 @@ export function WherePicker({
 }: {
   readonly looked: Looked
   readonly choice: Choice
-  readonly picked: Picked
+  /** Not known until what can be rented is. */
+  readonly picked: Picked | undefined
   readonly asked: Suggestion | undefined
   /** The lead may still suggest something. */
   readonly reading: boolean
@@ -234,7 +235,7 @@ export function WherePicker({
   const { rentals, trouble, again } = looked
   const priceId = useId()
   const [explained, setExplained] = useState(false)
-  if (rentals === undefined)
+  if (rentals === undefined || picked === undefined)
     return trouble === undefined ? (
       <p className="sub" role="status">
         Looking up what can be rented…

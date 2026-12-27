@@ -1,115 +1,140 @@
-/** The plugin's own settings, saved together. */
-import { useId, useState } from "react"
+/** What a new experiment starts from. Every change is kept as it is made. */
+import { useEffect, useRef, useState } from "react"
 
 import { bytesOf } from "../brief.ts"
-import { agents, maxInstructionBytes, type Settings } from "../settings.ts"
-import { Back, Trouble, useAction } from "./parts.tsx"
-import { Choose } from "./menu.tsx"
+import type { Helper, Limits, Runner } from "../notebook.ts"
+import { leadOf, maxInstructionBytes, startsWith, type Settings } from "../settings.ts"
+import { failureText } from "../store.ts"
+import { Helpers, Model, Stops, type PickModel } from "./choices.tsx"
+import { Back, Trouble } from "./parts.tsx"
+import { Term } from "./setup.tsx"
+
+const told = "Told to every new experiment"
 
 export function SettingsScreen({
   settings,
-  revision,
-  onSave,
+  after,
+  onModel,
+  onChange,
   onBack,
 }: {
   readonly settings: Settings
-  /** The revision `settings` were read at, 0 when none were saved. */
-  readonly revision: number
-  readonly onSave: (settings: Settings, revision: number) => Promise<number>
-  readonly onBack: () => void
+  readonly after: (ms: number, run: () => void) => () => void
+  readonly onModel: PickModel
+  readonly onChange: (change: Partial<Settings>) => Promise<void>
+  /** To the list, where this has no tab of its own. */
+  readonly onBack?: (() => void) | undefined
 }) {
-  const id = useId()
-  const [agent, setAgent] = useState(settings.agent ?? "")
-  const [runs, setRuns] = useState(String(settings.runs))
-  const [instructions, setInstructions] = useState(settings.instructions)
-  // What the fields started from, not the newest: a save made elsewhere since is
-  // refused rather than overwritten unseen.
-  const [from, setFrom] = useState(revision)
-  const [saved, setSaved] = useState(false)
-  const limit = Number(runs)
-  const tooLong = bytesOf(instructions) > maxInstructionBytes
-  const ready = Number.isInteger(limit) && limit >= 1 && limit <= 1_000 && !tooLong
-  const save = useAction(async () => {
-    setFrom(
-      await onSave(
-        {
-          runs: limit,
-          instructions,
-          ...(agent === "" ? {} : { agent }),
-          ...(settings.layout === undefined ? {} : { layout: settings.layout }),
-        },
-        from,
-      ),
-    )
-    setSaved(true)
-  })
-  const edit =
-    <Value,>(set: (value: Value) => void) =>
-    (value: Value) => {
-      set(value)
-      setSaved(false)
+  const begins = startsWith(settings)
+  const [lead, setLead] = useState<Runner>(() => leadOf(settings))
+  const [helpers, setHelpers] = useState<readonly Helper[]>(begins.helpers)
+  const [limits, setLimits] = useState<Limits>(begins.limits)
+  const [words, setWords] = useState(settings.instructions)
+  const [state, setState] = useState<"saved" | "saving" | undefined>()
+  const [trouble, setTrouble] = useState<string | undefined>()
+  const waiting = useRef<{
+    readonly change: Partial<Settings>
+    readonly stop: () => void
+  }>(undefined)
+  const long = bytesOf(words) > maxInstructionBytes
+  const save = async (change: Partial<Settings>) => {
+    waiting.current?.stop()
+    waiting.current = undefined
+    try {
+      await onChange(change)
+      setTrouble(undefined)
+      setState("saved")
+    } catch (cause) {
+      setState(undefined)
+      setTrouble(failureText(cause))
     }
+  }
+  /** Kept once nothing was changed for a moment, or when the page is left. */
+  const soon = (change: Partial<Settings>) => {
+    waiting.current?.stop()
+    const all = { ...waiting.current?.change, ...change }
+    setState("saving")
+    waiting.current = { change: all, stop: after(500, () => void save(all)) }
+  }
+  const now = () => {
+    if (waiting.current !== undefined) void save(waiting.current.change)
+  }
+  const leave = useRef(now)
+  leave.current = now
+  useEffect(() => {
+    const hidden = () => leave.current()
+    window.addEventListener("pagehide", hidden)
+    document.addEventListener("visibilitychange", hidden)
+    return () => {
+      window.removeEventListener("pagehide", hidden)
+      document.removeEventListener("visibilitychange", hidden)
+      leave.current()
+    }
+  }, [])
   return (
-    <section className="view new" aria-label="Experiment settings">
-      <Back to="Experiments" onBack={onBack} />
-      <h1>Settings</h1>
-      <p className="sub">
-        What a new experiment starts from. Those under way stay as they are.
-      </p>
-      <div className="form" style={{ marginTop: 20 }}>
-        <div>
-          <label htmlFor={`${id}-agent`}>Led by</label>
-          <Choose
-            id={`${id}-agent`}
-            value={agent}
-            options={[
-              { id: "", name: "Nessa's default" },
-              ...agents.map((each) => ({ id: each.id as string, name: each.name })),
-            ]}
-            onChange={edit(setAgent)}
-          />
-        </div>
-        <div>
-          <label htmlFor={`${id}-runs`}>
-            Number of runs<small>The limit it is offered</small>
-          </label>
-          <input
-            id={`${id}-runs`}
-            type="text"
-            inputMode="numeric"
-            className="number"
-            value={runs}
-            onChange={(event) => edit(setRuns)(event.target.value)}
-          />
-        </div>
+    <section className="planning" aria-label="Experiment settings">
+      {onBack === undefined ? null : <Back to="Experiments" onBack={onBack} />}
+      <div className="titled">
+        <h1>New experiments start with</h1>
+        <span className="sub" role="status">
+          {state === "saved" ? "Saved" : ""}
+        </span>
       </div>
-      <label className="l above" htmlFor={`${id}-instructions`}>
-        Told to every new experiment
-      </label>
+      <dl className="terms">
+        <Term name="Led by">
+          <Model
+            label="Led by"
+            value={lead}
+            onPick={onModel}
+            onChange={(next) => {
+              setLead(next)
+              soon(leadOf({ instructions: "", ...next }))
+            }}
+          />
+        </Term>
+        <Term name="Helpers">
+          <Helpers
+            value={helpers}
+            onPick={onModel}
+            onChange={(next) => {
+              setHelpers(next)
+              soon({ helpers: [...next] })
+            }}
+            onClose={now}
+          />
+        </Term>
+        <Term name="Stops">
+          <Stops
+            value={limits}
+            onChange={(next) => {
+              setLimits(next)
+              soon({ limits: next })
+            }}
+            onClose={now}
+          />
+        </Term>
+      </dl>
+      <h2 className="told">{told}</h2>
       <textarea
-        id={`${id}-instructions`}
-        className="big-ask small-ask"
-        value={instructions}
+        className="words1"
+        rows={3}
+        aria-label={told}
         placeholder="Never push to main. Ask before using a paid service."
-        onChange={(event) => edit(setInstructions)(event.target.value)}
+        value={words}
+        onChange={(event) => {
+          setWords(event.target.value)
+          if (bytesOf(event.target.value) <= maxInstructionBytes)
+            soon({ instructions: event.target.value })
+        }}
+        onBlur={now}
       />
-      {tooLong ? (
-        <p className="trouble" role="alert">
-          This is too long. Keep it under {maxInstructionBytes.toLocaleString("en-US")}{" "}
-          characters.
-        </p>
-      ) : null}
-      <Trouble of={save.trouble} />
-      <div className="end">
-        <button
-          type="button"
-          className="btn main"
-          disabled={!ready || save.pending || saved}
-          onClick={() => void save.run()}
-        >
-          {saved ? "Saved" : "Save"}
-        </button>
-      </div>
+      <Trouble
+        of={
+          long
+            ? `This is too long to keep. Stay under ${maxInstructionBytes.toLocaleString("en-US")} characters.`
+            : trouble
+        }
+      />
     </section>
   )
 }

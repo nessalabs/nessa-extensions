@@ -108,7 +108,7 @@ function columnsOf(
           ""
         ) : (
           <span className="by">
-            <Face name={run.agent.name} leads={run.agent.leads} size={20} />
+            <Face name={run.agent.name} leads={run.agent.leads} size={18} />
             {run.agent.name}
           </span>
         ),
@@ -155,13 +155,13 @@ function fitting(width: number, guarded: boolean): readonly ColumnId[] {
 }
 
 const widths: Readonly<Partial<Record<ColumnId, number>>> = {
-  n: 70,
-  score: 92,
-  change: 112,
-  verdict: 140,
+  n: 62,
+  score: 78,
+  change: 96,
+  verdict: 134,
   agent: 92,
-  guard: 84,
-  took: 88,
+  guard: 68,
+  took: 72,
 }
 
 export function RunsTable({
@@ -534,3 +534,6 @@ export function whyOf(run: Run): string {
     return "Stopped before it finished, so it has no score. What it cost still counts."
   return run.why === "" ? "The agent gave no reason." : run.why
 }
+
+/** Whether a reason only says again how much the score moved. */
+export const justUp = (why: string) => /^(Up|Down) [\d.]+ ?\S+\.$/.test(why)

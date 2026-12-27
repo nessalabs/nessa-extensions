@@ -28,7 +28,9 @@ import {
 } from "../view.ts"
 import { Art } from "./art.tsx"
 import { Spark } from "./charts.tsx"
-import { Faces, Icon, Sign, type SignName } from "./parts.tsx"
+import { More } from "./more.tsx"
+import { Whether } from "./whole.tsx"
+import { Confirm, Faces, Icon, Sign, type SignName } from "./parts.tsx"
 import { Choose } from "./menu.tsx"
 
 /** Where it stands, for its card. */
@@ -41,7 +43,7 @@ export function standing(experiment: Experiment): string {
     case "unstarted":
       return "Not started"
     case "setup":
-      return entry.about.step === "plan" ? "Writing the plan" : "Being set up"
+      return members[0]?.atWork === false ? "Has no plan yet" : "Writing the plan"
     case "review":
       return "The plan is ready"
     case "paused":
@@ -51,7 +53,7 @@ export function standing(experiment: Experiment): string {
     case "done":
       return entry.about.ended?.open === true ? "Stopping" : "Finished"
     case "running": {
-      const busy = members.filter((each) => each.status.tone === "on").length
+      const busy = members.filter((each) => each.status.tone !== "rest").length
       return busy === 0 ? "Planning" : `${busy} at work`
     }
   }
@@ -71,7 +73,7 @@ function Standing({ experiment }: { readonly experiment: Experiment }) {
 /** What the person has to do in it, as an icon. */
 function waitsWith({ state, questions }: Experiment) {
   if (questions.length > 0) return "ask"
-  return state === "review" ? "document" : state === "setup" ? "sliders" : "play"
+  return state === "review" || state === "setup" ? "document" : "play"
 }
 
 /** What a card without a number shows in its place: what it waits for, or what goes on. */
@@ -131,7 +133,7 @@ function Card({ experiment, onOpen }: Each) {
           </span>
         )}
         <span className="tail">
-          <Faces members={members} size={24} />
+          <Faces members={members} size={18} />
           {asked !== undefined || bare ? (
             <span className={needsYou(experiment) ? "need" : "sub"}>
               {standing(experiment)}
@@ -176,7 +178,7 @@ function DoneCard({ experiment, now, onOpen }: Each) {
           <span className="big">{written(metric, score)}</span>
         )}
         <span className="tail">
-          <Faces members={members} size={20} />
+          <Faces members={members} size={18} />
           <span className={gained === undefined ? "sub" : "num good"}>
             {gained ?? counted(settled.length, "run")}
           </span>
@@ -208,7 +210,7 @@ function Row({ experiment, now, onOpen }: Each) {
           </span>
         </span>
       </span>
-      <Faces members={members} size={22} />
+      <Faces members={members} size={18} />
       <span>
         <Spark experiment={experiment} width={110} height={30} />
       </span>
@@ -232,12 +234,14 @@ function Section({
   layout,
   now,
   onOpen,
+  onRemove,
 }: {
   readonly name: string | undefined
   readonly experiments: readonly Experiment[]
   readonly layout: Layout
   readonly now: number
   readonly onOpen: (id: string) => void
+  readonly onRemove?: ((experiment: Experiment) => void) | undefined
 }) {
   const [most, setMost] = useState(step)
   if (experiments.length === 0) return null
@@ -249,7 +253,32 @@ function Section({
         {experiments.slice(0, most).map((each) => {
           const Shown =
             layout === "list" ? Row : groupOf(each) === "finished" ? DoneCard : Card
-          return <Shown key={each.entry.id} experiment={each} now={now} onOpen={onOpen} />
+          const shown = (
+            <Shown key={each.entry.id} experiment={each} now={now} onOpen={onOpen} />
+          )
+          return onRemove === undefined ? (
+            shown
+          ) : (
+            <div
+              key={each.entry.id}
+              className="holder"
+              onContextMenu={(event) => {
+                event.preventDefault()
+                event.currentTarget
+                  .querySelector<HTMLElement>("[aria-haspopup=menu]")
+                  ?.click()
+              }}
+            >
+              {shown}
+              <More
+                label={`More: ${each.entry.about.title}`}
+                items={[
+                  { name: "Open", run: () => onOpen(each.entry.id) },
+                  { name: "Delete", bad: true, run: () => onRemove(each) },
+                ]}
+              />
+            </div>
+          )
         })}
       </div>
       {left <= 0 ? null : (
@@ -288,6 +317,7 @@ export function ListScreen({
   onOpen,
   onNew,
   onSettings,
+  onRemove,
 }: {
   readonly experiments: readonly Experiment[]
   readonly now: number
@@ -298,7 +328,10 @@ export function ListScreen({
   readonly onOpen: (id: string) => void
   readonly onNew: () => void
   readonly onSettings: () => void
+  readonly onRemove?: (entry: Experiment["entry"]) => Promise<void>
 }) {
+  const [going, setGoing] = useState<Experiment | undefined>()
+  const removing = onRemove === undefined ? undefined : setGoing
   const { counts, underWay, finished } = shelfOf(experiments, state)
   const set = (change: Partial<ShelfState>) => onState({ ...state, ...change })
   const offered = groups
@@ -398,14 +431,30 @@ export function ListScreen({
         <Section
           name={both ? "Under way" : undefined}
           experiments={underWay}
-          {...{ layout, now, onOpen }}
+          {...{ layout, now, onOpen, onRemove: removing }}
         />
         <Section
           name={both ? "Finished" : undefined}
           experiments={finished}
-          {...{ layout, now, onOpen }}
+          {...{ layout, now, onOpen, onRemove: removing }}
         />
       </div>
+      {going === undefined || onRemove === undefined ? null : (
+        <Whether onClose={() => setGoing(undefined)}>
+          <Confirm
+            title={`Delete “${going.entry.about.title}”?`}
+            yes="Delete"
+            no="Keep"
+            onYes={async () => {
+              await onRemove(going.entry)
+              setGoing(undefined)
+            }}
+            onNo={() => setGoing(undefined)}
+          >
+            Its agents stop and its results are deleted. Its chats stay.
+          </Confirm>
+        </Whether>
+      )}
     </section>
   )
 }

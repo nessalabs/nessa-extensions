@@ -17,7 +17,7 @@ const about = (title: string, hours: number, more: object = {}) => ({
   clock: { spent: 0, since: start },
   ...more,
 })
-const experiments = entries(
+const kept = entries(
   new Map(
     Object.entries({
       "a/about": about("Alpha", 1),
@@ -32,7 +32,12 @@ const experiments = entries(
       { key: root + key, value, revision: index + 1 },
     ]),
   ),
-).map((entry) => experimentOf(entry, undefined, start + 10 * hour))
+)
+const atRest = new Map([
+  ["chat-Alpha", { running: true, waiting: false }],
+  ["chat-Delta", { running: false, waiting: false }],
+])
+const experiments = kept.map((entry) => experimentOf(entry, atRest, start + 10 * hour))
 const shelf = (change: Partial<typeof firstShelf> = {}) => {
   const { counts, underWay, finished } = shelfOf(experiments, {
     ...firstShelf,
@@ -62,6 +67,16 @@ describe("the first screen's shelf", () => {
       paused: 1,
       finished: 3,
     })
+  })
+
+  it("counts one whose lead writes its plan as running", () => {
+    const [delta] = kept.filter((each) => each.id === "d")
+    if (delta === undefined) throw new Error("not there")
+    for (const chats of [
+      undefined,
+      new Map([["chat-Delta", { running: true, waiting: false }]]),
+    ])
+      expect(groupOf(experimentOf(delta, chats, start))).toBe("running")
   })
 
   it("shows what needs the person first, then what moved last", () => {
