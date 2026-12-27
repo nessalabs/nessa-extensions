@@ -323,6 +323,7 @@ export interface Entry {
   readonly document: Document | undefined
   readonly documentRevision: number
   readonly plan: Plan | undefined
+  readonly planRevision: number
   readonly suggested: Suggestion | undefined
   readonly runs: ReadonlyMap<number, WrittenRun>
   readonly agents: ReadonlyMap<string, WrittenAgent>
@@ -456,6 +457,7 @@ const nothing = {
   document: undefined,
   documentRevision: 0,
   plan: undefined,
+  planRevision: 0,
   suggested: undefined,
   runs: new Map(),
   agents: new Map(),
@@ -594,6 +596,7 @@ function entryOf(name: string, held: readonly HeldRecord[]): Entry | undefined {
     document: read(page, document),
     documentRevision: page?.revision ?? 0,
     plan: read(only("plan"), plan),
+    planRevision: only("plan")?.revision ?? 0,
     suggested: read(only("place"), suggestion),
     runs,
     agents,

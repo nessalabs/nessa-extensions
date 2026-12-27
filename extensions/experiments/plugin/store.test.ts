@@ -181,6 +181,7 @@ const asShown = (entry: Entry): Parameters<Store["approve"]> => [
     helpers: entry.about.helpers ?? [],
     limits: limitsOf(entry.about),
     place: entry.about.place,
+    plan: { document: entry.documentRevision, numbers: entry.planRevision },
   },
 ]
 
@@ -666,6 +667,7 @@ describe("an experiment from its goal to its end", () => {
     expect(sent()).toHaveLength(told + 1)
     expect(sent().at(-1)?.params.text).toContain("7 runs are done")
     expect(sent().at(-1)?.params.text).toContain("You lead 40 helpers. ")
+    expect(sent().at(-1)?.params.text).toContain("It runs on this computer")
   })
 
   it("starts nothing with other choices than the person saw, and rents nothing", async () => {
@@ -687,6 +689,28 @@ describe("an experiment from its goal to its end", () => {
     expect(now().about.step).toBe("plan")
   })
 
+  it("starts no plan that was written again since the person saw it", async () => {
+    const { store, now, say, sent } = await underway({ runs: 5 }, () => [])
+    const seen = asShown(now())[1]
+    const told = sent().length
+    // Not read by the page yet.
+    await say("plan", { ...examples.plan, target: 99, baseline: examples.baseline })
+    await expect(store.approve(now(), seen)).rejects.toThrow(/changed just now/)
+    expect(sent()).toHaveLength(told)
+    expect(now().about.step).toBe("plan")
+  })
+
+  it("starts nothing while the lead has not heard what was said last", async () => {
+    const { store, now, sent, refuse, arrived } = await underway({}, () => [])
+    refuse("sessions.send", "unavailable")
+    await store.changePlan(now(), "Measure the other set.")
+    refuse("sessions.send", undefined)
+    const told = sent().length
+    await expect(store.approve(...asShown(now()))).rejects.toThrow(/not heard/)
+    expect(sent()).toHaveLength(told)
+    expect(arrived.some((each) => each.includes("approved the plan"))).toBe(false)
+  })
+
   it("keeps a choice after what is under way, over what that left", async () => {
     const { store, now } = await underway({}, () => [])
     const before = now()
@@ -696,6 +720,8 @@ describe("an experiment from its goal to its end", () => {
     expect(now().about).toMatchObject({ folder: "/code/web", limits: { runs: 7 } })
     await store.approve(...asShown(now()))
     await expect(store.choose(now(), { place: boat })).rejects.toThrow(/approved already/)
+    // Said on the experiment too: the form it was made in is gone by then.
+    expect(store.shown().stuck.get(now().id)).toContain("was not kept")
   })
 
   it("takes an answer once, whoever gives it first", async () => {

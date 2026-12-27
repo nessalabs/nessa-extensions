@@ -29,8 +29,9 @@ export function SettingsScreen({
   const now = () => void draft.flush()
   const shown = { ...settings, ...draft.held }
   const { helpers, limits } = startsWith(shown)
-  const [words, setWords] = useState(settings.instructions)
-  const long = bytesOf(words) > maxInstructionBytes
+  /** What was typed and is too long to keep. */
+  const [over, setOver] = useState<string | undefined>()
+  const words = over ?? shown.instructions
   return (
     <section className="planning" aria-label="Experiment settings">
       {onBack === undefined ? null : <Back to="Experiments" onBack={onBack} />}
@@ -73,15 +74,16 @@ export function SettingsScreen({
         placeholder="Never push to main. Ask before using a paid service."
         value={words}
         onChange={(event) => {
-          setWords(event.target.value)
-          if (bytesOf(event.target.value) <= maxInstructionBytes)
-            change({ instructions: event.target.value })
+          const { value } = event.target
+          const long = bytesOf(value) > maxInstructionBytes
+          setOver(long ? value : undefined)
+          if (!long) change({ instructions: value })
         }}
         onBlur={now}
       />
       <Trouble
         of={
-          long
+          over !== undefined
             ? `This is too long to keep. Stay under ${maxInstructionBytes.toLocaleString("en-US")} characters.`
             : draft.trouble
         }

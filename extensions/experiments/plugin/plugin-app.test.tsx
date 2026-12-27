@@ -461,7 +461,12 @@ describe("the Experiments plugin", () => {
     await pressed("Start experiment")
     expect(store.choose.mock.lastCall?.[1]).toEqual({ limits: { runs: 7 } })
     expect(store.approve.mock.calls.map(([, agreed]) => agreed)).toEqual([
-      { helpers: [], limits: { runs: 7 }, place: undefined },
+      {
+        helpers: [],
+        limits: { runs: 7 },
+        place: undefined,
+        plan: { document: 3, numbers: 2 },
+      },
     ])
   })
 

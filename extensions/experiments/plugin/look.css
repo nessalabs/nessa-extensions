@@ -1486,7 +1486,7 @@ p {
   padding: 0 4px;
 }
 .edge {
-  margin: -4px -10px -4px 0;
+  margin: -4px -8px -4px 0;
   white-space: nowrap;
 }
 .quiet.start {
@@ -2088,7 +2088,7 @@ td .verd {
 }
 .head .acts:has(> .quiet:last-child),
 .crumb .acts:has(> .quiet:last-child) {
-  margin-right: -10px;
+  margin-right: -8px;
 }
 .pill b {
   color: var(--ink2);
@@ -3052,7 +3052,7 @@ svg.chat {
     display: none;
   }
   .shelves .find {
-    flex: 1 1 calc(100% - 100px);
+    flex: 1 1 calc(100% - 84px);
   }
   .shelves .choose {
     order: 1;
@@ -3063,17 +3063,16 @@ svg.chat {
   .shelves .choose > button {
     width: 100%;
     max-width: none;
-    padding-right: 28px;
   }
 }
 @media (max-width: 760px) {
-  .looks button {
-    width: 40px;
-    height: 40px;
+  .looks.looks button {
+    width: 32px;
+    height: 32px;
   }
-  .shelves .find input,
-  .shelves .choose > button {
-    height: 40px;
+  .shelves.shelves .find input,
+  .shelves.shelves .choose > button {
+    height: 32px;
   }
 }
 .row .sub .sub {
@@ -3168,8 +3167,13 @@ svg.chat {
   gap: 2px;
   margin: 10px 0 0 -8px;
 }
-.goalrow > .chip:nth-child(2) {
+.goalrow > :not(.gap) {
+  flex: none;
+}
+/* Only what is typed freely gives way. */
+.goalrow > :nth-child(2):not(.gap) {
   flex: 0 1 auto;
+  min-width: 0;
 }
 .go1 {
   display: grid;
@@ -3878,8 +3882,10 @@ section[aria-label="Experiments"] .head .acts {
   opacity: 1;
 }
 .rows .holder > .more-of {
-  top: 50%;
-  translate: 0 -50%;
+  top: calc(50% - 13px);
+}
+.holder:has([aria-expanded="true"]) {
+  z-index: 20;
 }
 .rows .holder > .more-of > .ic {
   background: none;
@@ -3901,6 +3907,10 @@ section[aria-label="Experiments"] .head .acts {
   box-shadow:
     0 8px 28px rgb(0 0 0/0.34),
     0 0 0 0.5px rgb(127 127 127/0.3);
+}
+.deeds.up {
+  top: auto;
+  bottom: 30px;
 }
 .deeds button {
   height: 30px;
@@ -4464,4 +4474,36 @@ svg.chart:focus-visible {
 .popped .line .choose {
   flex: none;
   max-width: none;
+}
+.held1 {
+  display: contents;
+}
+.popper > .chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 560px) {
+  .cols > .first {
+    display: grid;
+    justify-items: start;
+    gap: 4px;
+  }
+  .bar > .state {
+    flex: 1 0 100%;
+    margin: 0;
+  }
+  .stand .facts {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+    justify-content: space-between;
+  }
+  .stand .facts:has(> :nth-child(5)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .runs.agents .find {
+    order: -1;
+  }
+}
+.lanes {
+  margin: 0 0 12px;
 }

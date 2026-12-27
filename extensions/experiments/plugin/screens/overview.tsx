@@ -17,11 +17,11 @@ import {
   type Run,
 } from "../view.ts"
 import type { MachineState } from "../store.ts"
-import { active, doing, groupAt, many, showAll } from "./agents.tsx"
+import { active, doing, groupAt, showAll } from "./agents.tsx"
 import { Chart, chartsFor, Key, LaneMap, type ChartId } from "./charts.tsx"
 import { Learned } from "./learned.tsx"
 import { LimitsEditor } from "./limits.tsx"
-import { Confirm, Dot, Face, Icon, Pill, Say, VerdictMark } from "./parts.tsx"
+import { Confirm, Dot, Face, Icon, many, Pill, Say, VerdictMark } from "./parts.tsx"
 import { Pieces } from "./piece.tsx"
 import type { Go } from "./place.ts"
 import { Tall } from "./tall.ts"

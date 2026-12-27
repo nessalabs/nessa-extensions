@@ -1063,17 +1063,15 @@ export function LaneMap({
   const { approaches, kept } = experiment
   const runs = experiment.runs.filter((run) => run.approach !== undefined)
   const narrow = width < 560
-  const left = narrow ? 14 : 176
+  const left = narrow ? 0 : 176
   const tall = useContext(Tall)
-  const lane =
-    tall !== undefined ? Math.min(110, tall / approaches.length) : narrow ? 62 : 30
+  const lane = tall !== undefined ? Math.min(110, tall / approaches.length) : 30
   const height = approaches.length * lane
   const last = Math.max(1, ...runs.map((run) => run.n))
   const x = (run: Run) =>
     left + 16 + ((run.n - 1) / Math.max(1, last - 1)) * (width - left - 40)
   const y = (run: Run) =>
-    (approaches.findIndex((each) => each.id === run.approach?.id) + 0.5) * lane +
-    (narrow ? 13 : 0)
+    (approaches.findIndex((each) => each.id === run.approach?.id) + 0.5) * lane
   const small = runs.length > 60
   const joined = kept.filter((run) => run.approach !== undefined)
   const path = joined
@@ -1086,6 +1084,17 @@ export function LaneMap({
     .join("")
   return (
     <div ref={ref}>
+      {/* Beside the lanes there is no room for their names. */}
+      {narrow && width > 0 ? (
+        <p className="key lanes">
+          {approaches.map((each) => (
+            <span key={each.id}>
+              <i className="dot" style={{ background: `var(--c${each.hue})` }} />
+              {each.name}
+            </span>
+          ))}
+        </p>
+      ) : null}
       {width === 0 ? null : (
         <Plot
           label="Every run by approach"
@@ -1108,12 +1117,14 @@ export function LaneMap({
                   opacity=".035"
                 />
               ) : null}
-              <circle
-                cx="16"
-                cy={index * lane + (narrow ? 14 : lane / 2)}
-                r="4"
-                fill={`var(--c${each.hue})`}
-              />
+              {narrow ? null : (
+                <circle
+                  cx="16"
+                  cy={(index + 0.5) * lane}
+                  r="4"
+                  fill={`var(--c${each.hue})`}
+                />
+              )}
             </g>
           ))}
           <path
@@ -1124,27 +1135,11 @@ export function LaneMap({
             strokeWidth="1.75"
           />
           {/* Over the line, with room around them. */}
-          {approaches.map((each, index) =>
-            narrow ? (
-              <rect
-                key={each.id}
-                x="24"
-                y={index * lane + 5}
-                width={each.name.length * 6.8 + 10}
-                height="18"
-                fill={
-                  index % 2 === 0
-                    ? "color-mix(in oklab, var(--fg) 3.5%, var(--soft))"
-                    : "var(--soft)"
-                }
-              />
-            ) : null,
-          )}
-          {approaches.map((each, index) => (
+          {(narrow ? [] : approaches).map((each, index) => (
             <text
               key={each.id}
               x="28"
-              y={index * lane + (narrow ? 18 : lane / 2 + 4.5)}
+              y={(index + 0.5) * lane + 4.5}
               style={{
                 fill: "var(--fg)",
                 stroke: "var(--soft)",
@@ -1153,9 +1148,7 @@ export function LaneMap({
                 paintOrder: "stroke",
               }}
             >
-              {!narrow && each.name.length > 22
-                ? `${each.name.slice(0, 21)}…`
-                : each.name}
+              {each.name.length > 22 ? `${each.name.slice(0, 21)}…` : each.name}
             </text>
           ))}
           {runs.map((run) => {

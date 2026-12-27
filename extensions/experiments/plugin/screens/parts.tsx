@@ -306,7 +306,7 @@ export function Pill<Id extends string>({
             onClick={() => onChange(each.id)}
           >
             {each.name}
-            {each.count === undefined ? null : <b className="num">{each.count}</b>}
+            {each.count === undefined ? null : <b className="num">{many(each.count)}</b>}
           </button>
         )
       })}
@@ -348,6 +348,8 @@ export function Trouble({ of }: { readonly of: string | undefined }) {
     </p>
   )
 }
+
+export const many = (n: number) => n.toLocaleString("en-US")
 
 /** One line to say something in. What was typed stays until it is sent. */
 export function Say({

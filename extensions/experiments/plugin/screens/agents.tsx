@@ -26,6 +26,7 @@ import {
   Trouble,
   useAction,
   VerdictMark,
+  many,
 } from "./parts.tsx"
 import type { Go } from "./place.ts"
 import { whyOf } from "./runs.tsx"
@@ -49,8 +50,6 @@ function tally(experiment: Experiment, member: Member) {
     money: paid.length === 0 ? undefined : paid.reduce((sum, each) => sum + each, 0),
   }
 }
-
-export const many = (n: number) => n.toLocaleString("en-US")
 
 /** Asks you first, then who is at work, then the rest. */
 const tones = ["wait", "on", "plan", "rest"]

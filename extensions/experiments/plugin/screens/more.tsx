@@ -17,6 +17,7 @@ export function More({
   readonly items: readonly Deed[]
 }) {
   const [open, setOpen] = useState(false)
+  const [up, setUp] = useState(false)
   const box = useRef<HTMLSpanElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const deeds = () => [
@@ -24,6 +25,10 @@ export function More({
   ]
   useLayoutEffect(() => {
     if (!open) return
+    const menu = box.current?.querySelector("[role=menu]")?.getBoundingClientRect()
+    const from = button.current?.getBoundingClientRect()
+    if (menu !== undefined && from !== undefined)
+      setUp(from.bottom + menu.height + 12 > window.innerHeight && from.top > menu.height)
     deeds()[0]?.focus()
     const out = (event: Event) => {
       if (event.target instanceof Node && !box.current?.contains(event.target))
@@ -61,7 +66,7 @@ export function More({
         <Icon name="more" />
       </button>
       {open ? (
-        <span className="deeds" role="menu" aria-label={label}>
+        <span className={up ? "deeds up" : "deeds"} role="menu" aria-label={label}>
           {items.map((each) => (
             <button
               key={each.name}

@@ -206,7 +206,9 @@ export function approval(
   return [
     `The person approved the plan. Start now. ${stopping(limits)}`,
     ...(about.folder === undefined ? [] : [`## Where to work\n${about.folder}`]),
-    ...(machine === undefined ? [] : [machineText(machine)]),
+    machine === undefined
+      ? "It runs on this computer, whatever was said before. Rent nothing."
+      : machineText(machine),
     `## How to work
 1. Measure where it starts, the way the plan says. Add it to ${at}/plan as "baseline":${show(examples.baseline)}. Never estimate or invent a number: write only what a command printed.
 2. For each run, write it as "running", make one change on top of the best run so far, measure it, then write it again as "kept" or "rejected" with the reason. Undo a rejected change. Write each step as it happens.

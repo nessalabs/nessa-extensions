@@ -518,8 +518,8 @@ function stopsOf(
     stops.push({
       id: "runs",
       name: "Runs",
-      now: String(at.runs),
-      max: String(limits.runs),
+      now: at.runs.toLocaleString("en-US"),
+      max: limits.runs.toLocaleString("en-US"),
       share: at.runs / limits.runs,
       why: `${counted(limits.runs, "run is", "runs are")} done`,
     })

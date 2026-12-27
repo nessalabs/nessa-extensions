@@ -8,7 +8,7 @@
  * | --- | --- |
  * | A read fails | What is held stays shown, with why; the next read is tried later, up to 30 s |
  * | A write lands | It is shown, and a read starts at once |
- * | Settings were saved elsewhere since they were opened | The save is refused, and the other one stays |
+ * | Settings were saved elsewhere since they were opened | What changed here is kept over them, and the rest stays |
  * | The page is hidden | Reads stop; showing it reads at once |
  * | Creating stops part way | `about` is there and not started; starting again names the same chat and the same message, so nothing is made twice. Making the chat is asked anew each time: Nessa keeps a refused ask, and would answer it the same way |
  * | A delete stops part way | `about` goes last, so the experiment is still listed and can be deleted again |
@@ -137,11 +137,13 @@ export type Choices = Partial<Pick<NewExperiment, "folder" | "helpers" | "limits
   readonly place?: Place | null
 }
 
-/** The choices a plan is approved with, as the person saw them. */
+/** The choices a plan is approved with, and the plan itself, as the person saw them. */
 export interface Agreed {
   readonly helpers: readonly Helper[]
   readonly limits: Limits
   readonly place: Place | undefined
+  /** At which revisions its two records were read: the document, and its numbers. */
+  readonly plan: { readonly document: number; readonly numbers: number }
 }
 
 export interface Created {
@@ -214,7 +216,6 @@ export interface Store {
   pause(entry: Entry): Promise<void>
   /** Stops its agents, and says it is over. */
   end(entry: Entry, why: string): Promise<void>
-  /** Goes on after a pause, an end, or when its agents came to rest. */
   /** Goes on. When that takes a new machine, only `renting` one was said yes to. */
   resume(entry: Entry, renting: boolean): Promise<void>
   openChat(chat: string): Promise<void>
@@ -1225,8 +1226,12 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     choose: (entry, { place, helpers, ...choices }) =>
       inTurn(entry, async (now) => {
         const { place: held, ...about } = now.about
-        if (about.step === undefined)
-          throw new Failed("Its plan was approved already, so this stays as it was.")
+        if (about.step === undefined) {
+          // Its form can be gone by now, so the experiment says it too.
+          const why = "Its plan was approved already, so your last change was not kept."
+          stick(now.id, why)
+          throw new Failed(why)
+        }
         const at = place === undefined ? held : (place ?? undefined)
         await keepAbout(now, {
           ...about,
@@ -1257,17 +1262,17 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       return rentalsOf(account, list, offered)
     },
     moveTo: (entry, folder) =>
-      alone(entry, async () => {
+      inTurn(entry, async (now) => {
         // One whose lead was told nothing yet hears of it with the goal.
-        if (!entry.started) await keepAbout(entry, { ...entry.about, folder })
+        if (!now.started) await keepAbout(now, { ...now.about, folder })
         else
-          await step(entry, { text: moving(entry.id, folder) }, (about) => ({
+          await step(now, { text: moving(now.id, folder) }, (about) => ({
             ...about,
             folder,
           }))
       }),
     plan: (entry) =>
-      alone(entry, () => step(entry, { text: planning(entry.id, entry.problems) })),
+      inTurn(entry, (now) => step(now, { text: planning(now.id, now.problems) })),
     giveBack: (entry) => alone(entry, () => giveBack(entry)),
     answer: (entry, answers) =>
       alone(entry, async () => {
@@ -1298,19 +1303,35 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
         )
       }),
     changePlan: (entry, text) =>
-      alone(entry, () =>
-        step(entry, {
-          text: changing(entry.id, text),
-          records: saying(entry, entry.about.chat, text),
-        }),
-      ),
+      inTurn(entry, async (now) => {
+        if (now.about.step === undefined)
+          throw new Failed("Its plan was approved already. Tell the lead in its chat.")
+        await step(now, {
+          text: changing(now.id, text),
+          records: saying(now, now.about.chat, text),
+        })
+      }),
     approve: (entry, agreed) =>
       alone(entry, async () => {
-        const { helpers = [], place } = entry.about
-        if (!alike({ helpers, limits: limitsOf(entry.about), place }, agreed))
+        const { helpers = [], place, owed } = entry.about
+        const { plan: seen, ...choices } = agreed
+        if (!alike({ helpers, limits: limitsOf(entry.about), place }, choices))
           throw new Failed(
             "Its choices were changed in another tab. Look at them, then start it.",
           )
+        if (owed !== undefined)
+          throw new Failed("The lead has not heard your last words yet. Try again soon.")
+        // The page's copy can be older than what the lead wrote last.
+        const [document, numbers] = await Promise.all(
+          ["document", "plan"].map(async (name) => {
+            const read = await inWords(records.get({ key: `${root}${entry.id}/${name}` }))
+            return revisionOf(read.record) ?? 0
+          }),
+        )
+        if (unanswered(entry).length > 0)
+          throw new Failed("The lead asked something just now. Answer it first.")
+        if (document !== seen.document || numbers !== seen.numbers)
+          throw new Failed("The plan was changed just now. Look at it, then start it.")
         const kept = await rent(keptOf(entry))
         const { about } = kept
         const { machine } = about

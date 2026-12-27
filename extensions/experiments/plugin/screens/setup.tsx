@@ -114,9 +114,15 @@ export function SetupScreen({
   const helpers = changed.helpers ?? about.helpers ?? []
   const place = changed.place === undefined ? about.place : (changed.place ?? undefined)
   const limits = changed.limits ?? experiment.limits
+  const seen: Agreed = {
+    helpers,
+    limits,
+    place,
+    plan: { document: entry.documentRevision, numbers: entry.planRevision },
+  }
   const approve = useAction(async () => {
     // What could not be kept is said, and nothing starts without it.
-    if (await draft.flush()) await on.approve({ helpers, limits, place })
+    if (await draft.flush()) await on.approve(seen)
   })
   const goal = restOf(about.goal, about.title)
   const wanted = questions.find((each) => each.wants === "folder")
@@ -133,64 +139,67 @@ export function SetupScreen({
           </button>
         ) : null}
       </div>
-      <Trouble of={chat.trouble ?? draft.trouble} />
+      <Trouble of={chat.trouble ?? (ready ? undefined : draft.trouble)} />
       {goal === "" ? null : <p className="sub goaltext">{goal}</p>}
-      <dl className="terms">
-        <Term name="Works in">
-          <Folder
-            value={about.folder}
-            empty="Choose a folder"
-            asks={wanted?.text ?? "Which folder should this experiment use?"}
-            onPick={on.folder}
-            onChange={async (folder) => {
-              if (wanted !== undefined && questions.length === 1)
-                await on.answer([{ question: wanted, text: folder, folder }])
-              else await on.moveTo(folder)
-            }}
-          />
-        </Term>
-        {about.keep === undefined ? null : (
-          <Term name="Must not get worse">
-            <span className="fixed1">{about.keep}</span>
+      {/* What is being approved stays as it was when Start was pressed. */}
+      <fieldset className="held1" disabled={approve.pending}>
+        <dl className="terms">
+          <Term name="Works in">
+            <Folder
+              value={about.folder}
+              empty="Choose a folder"
+              asks={wanted?.text ?? "Which folder should this experiment use?"}
+              onPick={on.folder}
+              onChange={async (folder) => {
+                if (wanted !== undefined && questions.length === 1)
+                  await on.answer([{ question: wanted, text: folder, folder }])
+                else await on.moveTo(folder)
+              }}
+            />
           </Term>
-        )}
-        <Term name="Led by">
-          <span className="fixed1">{runsOn(about)}</span>
-        </Term>
-        <Term name="Helpers">
-          <Helpers
-            value={helpers}
-            onPick={on.model}
-            onChange={(next) => change({ helpers: next })}
-            onClose={kept}
-          />
-        </Term>
-        <Term name="Runs">
-          <Where
-            value={place}
-            asked={suggested}
-            reading={reading && plan === undefined}
-            onRentals={on.rentals}
-            onChange={(next) => change({ place: next ?? null })}
-            onClose={kept}
-          />
-          {suggested === undefined ||
-          suggested.where === "here" ||
-          place !== undefined ? null : (
-            <small className="sub">
-              The lead suggests{" "}
-              {suggested.where === "gpu" ? "a GPU" : "a rented computer"}
-            </small>
+          {about.keep === undefined ? null : (
+            <Term name="Must not get worse">
+              <span className="fixed1">{about.keep}</span>
+            </Term>
           )}
-        </Term>
-        <Term name="Stops">
-          <Stops
-            value={limits}
-            onChange={(next) => change({ limits: next })}
-            onClose={kept}
-          />
-        </Term>
-      </dl>
+          <Term name="Led by">
+            <span className="fixed1">{runsOn(about)}</span>
+          </Term>
+          <Term name="Helpers">
+            <Helpers
+              value={helpers}
+              onPick={on.model}
+              onChange={(next) => change({ helpers: next })}
+              onClose={kept}
+            />
+          </Term>
+          <Term name="Runs">
+            <Where
+              value={place}
+              asked={suggested}
+              reading={reading && plan === undefined}
+              onRentals={on.rentals}
+              onChange={(next) => change({ place: next ?? null })}
+              onClose={kept}
+            />
+            {suggested === undefined ||
+            suggested.where === "here" ||
+            place !== undefined ? null : (
+              <small className="sub">
+                The lead suggests{" "}
+                {suggested.where === "gpu" ? "a GPU" : "a rented computer"}
+              </small>
+            )}
+          </Term>
+          <Term name="Stops">
+            <Stops
+              value={limits}
+              onChange={(next) => change({ limits: next })}
+              onClose={kept}
+            />
+          </Term>
+        </dl>
+      </fieldset>
       {state === "unstarted" && (starting || start.pending) ? (
         <p className="writes" role="status">
           <Face leads size={20} busy />
@@ -237,7 +246,7 @@ export function SetupScreen({
               <button
                 type="button"
                 className="btn main"
-                disabled={approve.pending}
+                disabled={approve.pending || about.owed !== undefined}
                 onClick={() => void approve.run()}
               >
                 {approve.pending && place !== undefined
@@ -246,7 +255,7 @@ export function SetupScreen({
                     ? "Start experiment"
                     : "Rent and start"}
               </button>
-              <Trouble of={approve.trouble} />
+              <Trouble of={approve.trouble ?? draft.trouble} />
             </div>
           ) : (
             <div className="late">

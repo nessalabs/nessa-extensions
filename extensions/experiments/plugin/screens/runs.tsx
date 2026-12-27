@@ -148,7 +148,7 @@ function fitting(width: number, guarded: boolean): readonly ColumnId[] {
     "score",
     "change",
     "verdict",
-    ...(guarded ? (["guard"] as const) : []),
+    ...(guarded && width >= 980 ? (["guard"] as const) : []),
     "agent",
     ...(width < 980 && guarded ? [] : (["took"] as const)),
   ]
@@ -157,9 +157,9 @@ function fitting(width: number, guarded: boolean): readonly ColumnId[] {
 const widths: Readonly<Partial<Record<ColumnId, number>>> = {
   n: 62,
   score: 82,
-  change: 96,
+  change: 104,
   verdict: 134,
-  agent: 116,
+  agent: 108,
   guard: 88,
   took: 72,
 }
