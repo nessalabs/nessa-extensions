@@ -239,9 +239,9 @@ export function Asks({
   return (
     <section className="panel asks" aria-labelledby={id}>
       <header>
-        <Face name={by} leads={first.by === undefined || by === lead} size={28} />
+        <Face name={by} leads={first.by === undefined || by === lead} size={24} />
         <h2 id={id}>
-          {by} asks
+          {first.by === undefined || by === lead ? "The lead" : by} asks
           {together.length > 1 ? ` ${together.length} things` : ""}
         </h2>
       </header>

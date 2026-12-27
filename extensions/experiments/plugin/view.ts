@@ -193,8 +193,11 @@ export function written(metric: Metric, value: number): string {
   return grouped(formatValue(metric, value))
 }
 
+/** Thousands set apart, and a unit that is a word set off from its number. */
 function grouped(formatted: string): string {
-  return formatted.replace(/\d{4,}/, (digits) => Number(digits).toLocaleString("en-US"))
+  return formatted
+    .replace(/\d{4,}/, (digits) => Number(digits).toLocaleString("en-US"))
+    .replace(/(\d)(?=\p{L}{2})/u, "$1 ")
 }
 
 /** A change with its sign, and in points when the metric is a share. */

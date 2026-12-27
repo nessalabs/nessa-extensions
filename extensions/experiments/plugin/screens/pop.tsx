@@ -55,6 +55,13 @@ export function Pop({
       })
     }
     place()
+    // What is in it may take the focus itself.
+    if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true })
+    // A pressed button can go with what it removed: the focus stays in the panel then.
+    const kept = new MutationObserver(() => {
+      if (document.activeElement === document.body) panel.focus({ preventScroll: true })
+    })
+    kept.observe(panel, { childList: true, subtree: true })
     const out = (event: Event) => {
       if (event.target instanceof Node && !whole.current?.contains(event.target)) close()
     }
@@ -65,6 +72,7 @@ export function Pop({
     document.addEventListener("pointerdown", out, true)
     return () => {
       sized.disconnect()
+      kept.disconnect()
       window.removeEventListener("scroll", place, true)
       window.removeEventListener("resize", place)
       document.removeEventListener("pointerdown", out, true)
@@ -97,10 +105,14 @@ export function Pop({
           ref={box}
           role="dialog"
           aria-label={label}
+          tabIndex={-1}
           className="popped"
           style={{ ...at, width: wide }}
         >
-          {children(close)}
+          {children(() => {
+            close()
+            button.current?.focus()
+          })}
         </div>
       ) : null}
     </span>

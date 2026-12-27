@@ -3,14 +3,15 @@
  * can still change, what the lead asks, and the plan once it is written. Every
  * choice is kept in the experiment's records: closing the page loses nothing.
  */
-import { useRef, useState, type ReactNode } from "react"
+import type { ReactNode } from "react"
 
 import type { Rentals } from "../machines.ts"
 import { runsOn } from "../settings.ts"
-import type { Answer, Choices } from "../store.ts"
+import type { Answer, Choices, Agreed } from "../store.ts"
 import type { Experiment } from "../view.ts"
 import { Asks } from "./asks.tsx"
 import { Folder, Helpers, Stops, Where, type PickModel } from "./choices.tsx"
+import { useDraft } from "./draft.ts"
 import { Back, ChatIcon, Face, Icon, Say, Trouble, useAction } from "./parts.tsx"
 
 /** One choice, by its name. */
@@ -69,9 +70,14 @@ const restOf = (goal: string, title: string) =>
 export function SetupScreen({
   experiment,
   trouble,
+  starting,
+  after,
   on,
 }: {
   readonly experiment: Experiment
+  /** Whether its agent is being told of it right now. */
+  readonly starting: boolean
+  readonly after: (ms: number, run: () => void) => () => void
   /** Why its agent was not told, when that failed. */
   readonly trouble: string | undefined
   readonly on: {
@@ -87,47 +93,31 @@ export function SetupScreen({
     readonly answer: (answers: readonly Answer[]) => Promise<void>
     readonly changePlan: (text: string) => Promise<void>
     readonly openPlan: () => Promise<void>
-    readonly approve: () => Promise<void>
+    /** Approves the plan with the choices as they are shown. */
+    readonly approve: (shown: Agreed) => Promise<void>
     readonly openChat: () => Promise<void>
   }
 }) {
   const { entry, state, questions, members } = experiment
   const { about, document: plan, suggested } = entry
   /** What was changed here and is not in the records yet, shown at once. */
-  const [changed, setChanged] = useState<Choices>({})
-  const unkept = useRef<Choices>({})
-  const keeping = useRef<Promise<void>>(Promise.resolve())
-  const [refused, setRefused] = useState<string | undefined>()
-  const change = (choices: Choices) => {
-    unkept.current = { ...unkept.current, ...choices }
-    setChanged(unkept.current)
-  }
-  /** Keeps what a panel changed once it is closed. */
-  const keep = useAction(async () => {
-    const choices = unkept.current
-    if (Object.keys(choices).length === 0) return
-    unkept.current = {}
-    await on.choose(choices)
-  })
-  const kept = () => {
-    keeping.current = keeping.current.then(async () => {
-      await keep.run()
-    })
-  }
+  const draft = useDraft<Choices>(on.choose, after)
+  const { held: changed = {}, change } = draft
+  const kept = () => void draft.flush()
   const start = useAction(on.start)
   const again = useAction(on.plan)
   const chat = useAction(on.openChat)
-  const approve = useAction(async () => {
-    kept()
-    await keeping.current
-    await on.approve()
-  })
   const [lead] = members
   // Until Nessa has said who is at work, a plan that is not there is being written.
   const reading =
     lead?.atWork === true || (plan === undefined && lead?.atWork === undefined)
   const helpers = changed.helpers ?? about.helpers ?? []
   const place = changed.place === undefined ? about.place : (changed.place ?? undefined)
+  const limits = changed.limits ?? experiment.limits
+  const approve = useAction(async () => {
+    // What could not be kept is said, and nothing starts without it.
+    if (await draft.flush()) await on.approve({ helpers, limits, place })
+  })
   const goal = restOf(about.goal, about.title)
   const wanted = questions.find((each) => each.wants === "folder")
   const ready = plan !== undefined && entry.plan !== undefined && questions.length === 0
@@ -143,7 +133,7 @@ export function SetupScreen({
           </button>
         ) : null}
       </div>
-      <Trouble of={chat.trouble ?? keep.trouble ?? refused} />
+      <Trouble of={chat.trouble ?? draft.trouble} />
       {goal === "" ? null : <p className="sub goaltext">{goal}</p>}
       <dl className="terms">
         <Term name="Works in">
@@ -153,7 +143,6 @@ export function SetupScreen({
             asks={wanted?.text ?? "Which folder should this experiment use?"}
             onPick={on.folder}
             onChange={async (folder) => {
-              setRefused(undefined)
               if (wanted !== undefined && questions.length === 1)
                 await on.answer([{ question: wanted, text: folder, folder }])
               else await on.moveTo(folder)
@@ -196,13 +185,18 @@ export function SetupScreen({
         </Term>
         <Term name="Stops">
           <Stops
-            value={changed.limits ?? experiment.limits}
-            onChange={(limits) => change({ limits })}
+            value={limits}
+            onChange={(next) => change({ limits: next })}
             onClose={kept}
           />
         </Term>
       </dl>
-      {state === "unstarted" ? (
+      {state === "unstarted" && (starting || start.pending) ? (
+        <p className="writes" role="status">
+          <Face leads size={20} busy />
+          The lead is getting the goal
+        </p>
+      ) : state === "unstarted" ? (
         <div className="late">
           <Trouble of={start.trouble ?? trouble ?? "Its agent has not been told yet."} />
           <button

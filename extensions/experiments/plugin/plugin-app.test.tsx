@@ -231,6 +231,7 @@ describe("the Experiments plugin", () => {
     expect(screen.getByRole("status").textContent).toBe("Saved")
     type("Told to every new experiment", "x")
     cleanup()
+    await act(async () => undefined)
     expect(store.prefer.mock.lastCall).toEqual([{ instructions: "x" }])
   })
 
@@ -443,6 +444,105 @@ describe("the Experiments plugin", () => {
     expect(store.choose.mock.calls.map(([, choices]) => choices)).toEqual([
       { limits: { runs: 7, money: 5 } },
     ])
+  })
+
+  it("starts with exactly what is shown, and not while that can't be kept", async () => {
+    const store = storeOf(planned, undefined, resting)
+    store.choose.mockRejectedValue(new Failed("Nessa is busy."))
+    show(store, "x1")
+    await pressed(/At 5 runs/)
+    type("Runs", "7")
+    await pressed(/At 7 runs/)
+    expect(screen.getByRole("alert").textContent).toBe("Nessa is busy.")
+    await pressed("Start experiment")
+    expect(store.approve).not.toHaveBeenCalled()
+    expect(screen.getByRole("button", { name: /At 7 runs/ })).toBeTruthy()
+    store.choose.mockResolvedValue(undefined)
+    await pressed("Start experiment")
+    expect(store.choose.mock.lastCall?.[1]).toEqual({ limits: { runs: 7 } })
+    expect(store.approve.mock.calls.map(([, agreed]) => agreed)).toEqual([
+      { helpers: [], limits: { runs: 7 }, place: undefined },
+    ])
+  })
+
+  it("keeps a second change made while the first is on its way", async () => {
+    const store = storeOf(planned)
+    let land = () => {}
+    store.choose.mockImplementationOnce(() => new Promise((resolve) => (land = resolve)))
+    show(store, "x1")
+    await pressed(/At 5 runs/)
+    type("Runs", "7")
+    await pressed(/At 7 runs/)
+    await pressed(/^Helpers/)
+    await pressed("Add helpers")
+    await pressed(/^Helpers/)
+    expect(store.choose).toHaveBeenCalledOnce()
+    await act(async () => land())
+    expect(store.choose.mock.lastCall?.[1]).toEqual({
+      limits: { runs: 7 },
+      helpers: [{ count: 1 }],
+    })
+  })
+
+  it("keeps what was changed when its tab is closed with a panel open", async () => {
+    const store = storeOf(planned)
+    show(store, "x1")
+    await pressed(/At 5 runs/)
+    type("Runs", "7")
+    window.dispatchEvent(new Event("pagehide"))
+    await act(async () => undefined)
+    expect(store.choose.mock.lastCall?.[1]).toEqual({ limits: { runs: 7 } })
+  })
+
+  it("closes a panel with Escape or a press beside it, and keeps the focus in it", async () => {
+    show(storeOf(planned), "x1")
+    const button = screen.getByRole("button", { name: /^Helpers/ })
+    const panel = () => screen.queryByRole("dialog", { name: "Helpers" })
+    fireEvent.click(button)
+    expect(panel()?.contains(document.activeElement)).toBe(true)
+    press("Add helpers")
+    screen.getByRole("button", { name: "Remove" }).focus()
+    await pressed("Remove")
+    expect(panel()?.contains(document.activeElement)).toBe(true)
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" })
+    expect(panel()).toBeNull()
+    expect(document.activeElement).toBe(button)
+    fireEvent.click(button)
+    fireEvent.pointerDown(document.body)
+    expect(panel()).toBeNull()
+  })
+
+  it("moves the keyboard through a card's menu and back", () => {
+    show(storeOf({ about, plan }))
+    const button = screen.getByRole("button", { name: `More: ${about.title}` })
+    fireEvent.click(button)
+    expect(document.activeElement?.textContent).toBe("Open")
+    fireEvent.keyDown(document.activeElement ?? button, { key: "ArrowDown" })
+    expect(document.activeElement?.textContent).toBe("Delete")
+    fireEvent.keyDown(document.activeElement ?? button, { key: "Escape" })
+    expect(screen.queryByRole("menu")).toBeNull()
+    expect(document.activeElement).toBe(button)
+  })
+
+  it("shows a chart over the whole page, and closes it", () => {
+    show(storeOf({ about, plan, "runs/1": examples.run }), "x1")
+    press("Show full screen")
+    const [whole] = screen.getAllByRole("dialog")
+    if (whole === undefined) throw new Error("nothing opened")
+    fireEvent.click(within(whole).getByRole("button", { name: "Close" }))
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it("says that the lead is being told, and only what failed as a failure", async () => {
+    const store = storeOf({ about: { ...before, started: false, step: "plan" } })
+    let land = () => {}
+    store.start.mockImplementationOnce(() => new Promise((resolve) => (land = resolve)))
+    show(store, "x1")
+    expect(screen.getByRole("alert").textContent).toContain("not been told")
+    await pressed("Try again")
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(screen.getByText("The lead is getting the goal")).toBeTruthy()
+    await act(async () => land())
   })
 
   it("tells the lead of another folder", async () => {

@@ -1,11 +1,10 @@
 /** What a new experiment starts from. Every change is kept as it is made. */
-import { useEffect, useRef, useState } from "react"
+import { useState } from "react"
 
 import { bytesOf } from "../brief.ts"
-import type { Helper, Limits, Runner } from "../notebook.ts"
 import { leadOf, maxInstructionBytes, startsWith, type Settings } from "../settings.ts"
-import { failureText } from "../store.ts"
 import { Helpers, Model, Stops, type PickModel } from "./choices.tsx"
+import { useDraft } from "./draft.ts"
 import { Back, Trouble } from "./parts.tsx"
 import { Term } from "./setup.tsx"
 
@@ -25,52 +24,13 @@ export function SettingsScreen({
   /** To the list, where this has no tab of its own. */
   readonly onBack?: (() => void) | undefined
 }) {
-  const begins = startsWith(settings)
-  const [lead, setLead] = useState<Runner>(() => leadOf(settings))
-  const [helpers, setHelpers] = useState<readonly Helper[]>(begins.helpers)
-  const [limits, setLimits] = useState<Limits>(begins.limits)
+  const draft = useDraft<Partial<Settings>>(onChange, after)
+  const { change, state } = draft
+  const now = () => void draft.flush()
+  const shown = { ...settings, ...draft.held }
+  const { helpers, limits } = startsWith(shown)
   const [words, setWords] = useState(settings.instructions)
-  const [state, setState] = useState<"saved" | "saving" | undefined>()
-  const [trouble, setTrouble] = useState<string | undefined>()
-  const waiting = useRef<{
-    readonly change: Partial<Settings>
-    readonly stop: () => void
-  }>(undefined)
   const long = bytesOf(words) > maxInstructionBytes
-  const save = async (change: Partial<Settings>) => {
-    waiting.current?.stop()
-    waiting.current = undefined
-    try {
-      await onChange(change)
-      setTrouble(undefined)
-      setState("saved")
-    } catch (cause) {
-      setState(undefined)
-      setTrouble(failureText(cause))
-    }
-  }
-  /** Kept once nothing was changed for a moment, or when the page is left. */
-  const soon = (change: Partial<Settings>) => {
-    waiting.current?.stop()
-    const all = { ...waiting.current?.change, ...change }
-    setState("saving")
-    waiting.current = { change: all, stop: after(500, () => void save(all)) }
-  }
-  const now = () => {
-    if (waiting.current !== undefined) void save(waiting.current.change)
-  }
-  const leave = useRef(now)
-  leave.current = now
-  useEffect(() => {
-    const hidden = () => leave.current()
-    window.addEventListener("pagehide", hidden)
-    document.addEventListener("visibilitychange", hidden)
-    return () => {
-      window.removeEventListener("pagehide", hidden)
-      document.removeEventListener("visibilitychange", hidden)
-      leave.current()
-    }
-  }, [])
   return (
     <section className="planning" aria-label="Experiment settings">
       {onBack === undefined ? null : <Back to="Experiments" onBack={onBack} />}
@@ -84,32 +44,23 @@ export function SettingsScreen({
         <Term name="Led by">
           <Model
             label="Led by"
-            value={lead}
+            value={leadOf(shown)}
             onPick={onModel}
-            onChange={(next) => {
-              setLead(next)
-              soon(leadOf({ instructions: "", ...next }))
-            }}
+            onChange={(next) => change(leadOf(next))}
           />
         </Term>
         <Term name="Helpers">
           <Helpers
             value={helpers}
             onPick={onModel}
-            onChange={(next) => {
-              setHelpers(next)
-              soon({ helpers: [...next] })
-            }}
+            onChange={(next) => change({ helpers: [...next] })}
             onClose={now}
           />
         </Term>
         <Term name="Stops">
           <Stops
             value={limits}
-            onChange={(next) => {
-              setLimits(next)
-              soon({ limits: next })
-            }}
+            onChange={(next) => change({ limits: next })}
             onClose={now}
           />
         </Term>
@@ -124,7 +75,7 @@ export function SettingsScreen({
         onChange={(event) => {
           setWords(event.target.value)
           if (bytesOf(event.target.value) <= maxInstructionBytes)
-            soon({ instructions: event.target.value })
+            change({ instructions: event.target.value })
         }}
         onBlur={now}
       />
@@ -132,7 +83,7 @@ export function SettingsScreen({
         of={
           long
             ? `This is too long to keep. Stay under ${maxInstructionBytes.toLocaleString("en-US")} characters.`
-            : trouble
+            : draft.trouble
         }
       />
     </section>

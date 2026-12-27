@@ -1124,6 +1124,22 @@ export function LaneMap({
             strokeWidth="1.75"
           />
           {/* Over the line, with room around them. */}
+          {approaches.map((each, index) =>
+            narrow ? (
+              <rect
+                key={each.id}
+                x="24"
+                y={index * lane + 5}
+                width={each.name.length * 6.8 + 10}
+                height="18"
+                fill={
+                  index % 2 === 0
+                    ? "color-mix(in oklab, var(--fg) 3.5%, var(--soft))"
+                    : "var(--soft)"
+                }
+              />
+            ) : null,
+          )}
           {approaches.map((each, index) => (
             <text
               key={each.id}

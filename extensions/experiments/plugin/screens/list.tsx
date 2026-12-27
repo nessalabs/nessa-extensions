@@ -440,7 +440,7 @@ export function ListScreen({
         />
       </div>
       {going === undefined || onRemove === undefined ? null : (
-        <Whether onClose={() => setGoing(undefined)}>
+        <Whether title="Delete an experiment" onClose={() => setGoing(undefined)}>
           <Confirm
             title={`Delete “${going.entry.about.title}”?`}
             yes="Delete"

@@ -218,7 +218,12 @@ export function NewScreen({
               )}
             </Pop>
             <span className="gap" />
-            <Model label="Led by" value={lead} onPick={onModel} onChange={setLead} />
+            <Model
+              label="Led by"
+              value={lead}
+              onPick={onModel}
+              onChange={(next) => setLead(leadOf(next))}
+            />
             <button
               type="button"
               className="go1"

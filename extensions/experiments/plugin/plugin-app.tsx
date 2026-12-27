@@ -90,6 +90,8 @@ export function PluginApp({
   const place: Place = trail.at(-1) ?? placeAt(at)
   /** Why a new experiment's agent was not told, by the experiment. */
   const [untold, setUntold] = useState<ReadonlyMap<string, string>>(new Map())
+  /** The experiments whose agents are being told of them. */
+  const [making, setMaking] = useState<ReadonlySet<string>>(new Set())
   const [shelf, setShelf] = useState(firstShelf)
   /** The layout picked here, shown at once and kept with the settings. */
   const [picked, setPicked] = useState<Layout | undefined>()
@@ -150,7 +152,12 @@ export function PluginApp({
     onRentals: store.rentals,
   }
   const create = async (made: NewExperiment, id: string) => {
-    const created = await store.create(made, settings, id)
+    setMaking((held) => new Set(held).add(id))
+    const created = await store
+      .create(made, settings, id)
+      .finally(() =>
+        setMaking((held) => new Set([...held].filter((each) => each !== id))),
+      )
     if (created.trouble !== undefined)
       setUntold((held) => new Map(held).set(created.id, created.trouble ?? ""))
     await show(id, titleOf(made.goal))
@@ -197,10 +204,12 @@ export function PluginApp({
               key={entry.id}
               experiment={open}
               trouble={untold.get(entry.id)}
+              starting={making.has(entry.id)}
+              after={clock.after}
               on={{
                 back: toList,
                 start: () => store.start(entry, settings),
-                choose: (choices) => store.choose(latest(entry), choices),
+                choose: (choices) => store.choose(entry, choices),
                 moveTo: (folder) => store.moveTo(latest(entry), folder),
                 model: store.pickModel,
                 folder: store.pickFolder,
@@ -209,7 +218,7 @@ export function PluginApp({
                 answer: (answers) => store.answer(latest(entry), answers),
                 changePlan: (text) => store.changePlan(entry, text),
                 openPlan: () => store.openPlan(entry),
-                approve: () => store.approve(latest(entry)),
+                approve: (shown) => store.approve(latest(entry), shown),
                 openChat: () => store.openChat(entry.about.chat),
               }}
             />

@@ -7,7 +7,13 @@ import { useState } from "react"
 
 import { helpersOf } from "../brief.ts"
 import type { Place, Rentals, Suggestion } from "../machines.ts"
-import { maxHelpers, type Helper, type Limits, type Runner } from "../notebook.ts"
+import {
+  maxHelpers,
+  maxKinds,
+  type Helper,
+  type Limits,
+  type Runner,
+} from "../notebook.ts"
 import { runsOn } from "../settings.ts"
 import { counted, listOf } from "../view.ts"
 import { StopsForm, stopsAt } from "./limits.tsx"
@@ -93,9 +99,6 @@ function Count({
   )
 }
 
-/** The most kinds of helper that one experiment has. */
-const mostKinds = 8
-
 export const helpersIn = (helpers: readonly Helper[]) =>
   helpers.length === 0
     ? "No helpers"
@@ -157,7 +160,7 @@ export function Helpers({
               ))}
             </ul>
           )}
-          {value.length >= mostKinds ? null : (
+          {value.length >= maxKinds ? null : (
             <button
               type="button"
               className="chip"

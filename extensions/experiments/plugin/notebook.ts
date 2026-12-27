@@ -65,6 +65,9 @@ const money = value.nonnegative()
 /** The most helpers one experiment is given. */
 export const maxHelpers = 5_000
 
+/** The most kinds of helper, each on a model of its own. */
+export const maxKinds = 8
+
 /** Which agent and model run something; Nessa's defaults when absent. */
 const runner = {
   agent: text.exactOptional(),
@@ -129,7 +132,7 @@ export const about = z.strictObject({
   keep: text.exactOptional(),
   /** What leads it. */
   ...runner,
-  helpers: z.array(helper).max(8).exactOptional(),
+  helpers: z.array(helper).max(maxKinds).exactOptional(),
   limits: limits.exactOptional(),
   /** The machine to rent for it once the plan is approved. This computer when absent. */
   place: place.exactOptional(),

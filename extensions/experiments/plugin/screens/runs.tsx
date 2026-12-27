@@ -109,7 +109,7 @@ function columnsOf(
         ) : (
           <span className="by">
             <Face name={run.agent.name} leads={run.agent.leads} size={18} />
-            {run.agent.name}
+            <span className="clip">{run.agent.name}</span>
           </span>
         ),
     },
@@ -156,11 +156,11 @@ function fitting(width: number, guarded: boolean): readonly ColumnId[] {
 
 const widths: Readonly<Partial<Record<ColumnId, number>>> = {
   n: 62,
-  score: 78,
+  score: 82,
   change: 96,
   verdict: 134,
-  agent: 92,
-  guard: 68,
+  agent: 116,
+  guard: 88,
   took: 72,
 }
 
@@ -286,7 +286,11 @@ export function RunsTable({
               <col
                 key={id}
                 style={{
-                  width: slim ? { verdict: 34, score: 92 }[id as string] : widths[id],
+                  width: slim
+                    ? { verdict: 34, score: 92 }[id as string]
+                    : id === "score"
+                      ? Math.min(124, Math.max(82, 26 + all.score.name.length * 7))
+                      : widths[id],
                 }}
               />
             ))}

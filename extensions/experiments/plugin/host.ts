@@ -159,7 +159,7 @@ const said: Readonly<Record<string, string>> = {
   session_deleted: "The agent's chat was deleted.",
   record_limit_reached:
     "There is no room for more. Delete an experiment you no longer need.",
-  revision_moved: "This was changed in another window. Go back and open it again.",
+  revision_moved: "This was changed in another window. Try again.",
   plugin_limit_reached: "Too many experiments are running. Try again when one ends.",
   vault_locked: "Nessa is locked. Unlock it in its Settings, then try again.",
   compute_not_configured: "This Nessa can't rent machines.",
@@ -180,6 +180,9 @@ const said: Readonly<Record<string, string>> = {
   compute_left_running:
     "A machine may still be running. Look in Nessa's Settings, under Accounts.",
   app_tab_needs_press: "Press it once more.",
+  app_pick_needs_press: "Press it once more.",
+  app_pick_open: "Nessa's window is open already.",
+  app_tabs_not_drawn: "Nessa can't show it here. Open its chat.",
   plugin_tabs_off:
     "Experiments may not open tabs. Turn that on in Nessa's Settings, under Plugins.",
   plugin_tab_not_its_own: "Nessa can't find it any more.",

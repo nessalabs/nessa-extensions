@@ -107,6 +107,19 @@ When the answer is a folder, add "wants":"folder" and no options: they pick it i
 Ask only what changes the work, three questions at most at a time, and end your turn. The person sees each as a card, and the answers come as a message. Never guess at what only they can know.`
 }
 
+/** What the lead writes once it knows enough. */
+const planShape = (at: string) => `## The plan
+Once nothing is unclear, write these. Use no other fields.
+1. A document for the person: a Markdown file, shown with the tool publish_file and named "Plan: " and a few words. Short plain sentences, no jargon: what we want, how we measure it, what must not get worse, what we may touch, what we try first. Leave out the helpers, the limits and where it runs: the screen shows them.
+2. Key ${at}/document: the artifactId that publish_file answered, and the plan in one sentence.
+${show(examples.document)}
+3. Key ${at}/plan: the same plan as numbers.
+${show(examples.plan)}
+better is "up" or "down". unit is written straight after a number, so " ms" has a space. target, guardrails and noise are optional; noise is what luck alone moves the metric by. In a guardrail, bound is "at-most" or "at-least", and relativeTo makes value a ratio of the start. areas are the approaches you try, 2 to 6 of them. Leave the start out: it is measured after they approve.
+Only when the work clearly needs another place than the one above, also key ${at}/place:
+${show(examples.place)}
+where is "here", "boat" (a rented computer; size small, default, large or xlarge) or "gpu" (size is the smallest that fits, such as "A10").`
+
 /** The chat's first message: read the goal, ask what is not clear, and write the plan. */
 export function opening(id: string, about: About, instructions: string): string {
   const at = `${root}${id}`
@@ -120,17 +133,7 @@ export function opening(id: string, about: About, instructions: string): string 
       : [`## Standing instructions\n${instructions.trim()}`]),
     `## Who, where and when\n${crew(about)} ${placed(about.place)} ${stopping(limitsOf(about))} The person can still change this until they approve.`,
     `## Asking\n${writing}\n${asking(at)}`,
-    `## The plan
-Once nothing is unclear, write these. Use no other fields.
-1. A document for the person: a Markdown file, shown with the tool publish_file and named "Plan: " and a few words. Short plain sentences, no jargon: what we want, how we measure it, what must not get worse, what we may touch, what we try first. Leave out the helpers, the limits and where it runs: the screen shows them.
-2. Key ${at}/document: the artifactId that publish_file answered, and the plan in one sentence.
-${show(examples.document)}
-3. Key ${at}/plan: the same plan as numbers.
-${show(examples.plan)}
-better is "up" or "down". unit is written straight after a number, so " ms" has a space. target, guardrails and noise are optional; noise is what luck alone moves the metric by. In a guardrail, bound is "at-most" or "at-least", and relativeTo makes value a ratio of the start. areas are the approaches you try, 2 to 6 of them. Leave the start out: it is measured after they approve.
-Only when the work clearly needs another place than the one above, also key ${at}/place:
-${show(examples.place)}
-where is "here", "boat" (a rented computer; size small, default, large or xlarge) or "gpu" (size is the smallest that fits, such as "A10").`,
+    planShape(at),
     `Then end your turn. If they ask for a change, change the document with edit_artifact and write ${at}/document again, and the plan if a number changes.`,
   ].join("\n\n")
 }
@@ -262,9 +265,16 @@ export function changing(id: string, text: string): string {
 export const moving = (id: string, folder: string) =>
   `Work in ${folder} from now on. If the plan is written, change what is different there, its document too, and write ${root}${id}/document again. Then end your turn.`
 
-/** Asks once more for a plan that was not written. */
-export const planning = (id: string) =>
-  `The plan is not written yet. If something is unclear, ask, as you were told. Otherwise write the document, ${root}${id}/document and ${root}${id}/plan now, then end your turn.`
+/**
+ * Asks once more for a plan that was not written, or not so that it can be
+ * shown. It says the shapes again: a lead from before they changed knows others.
+ */
+export const planning = (id: string, problems: readonly RecordProblem[] = []) =>
+  [
+    "The plan can't be shown yet. If something is unclear, ask, as you were told. Otherwise write all of it now, then end your turn.",
+    planShape(`${root}${id}`),
+    ...(problems.length === 0 ? [] : [repairRequest(problems)]),
+  ].join("\n\n")
 
 /** An idea of the person's, for the main agent. */
 export const suggesting = (text: string) =>
@@ -297,7 +307,7 @@ function cut(written: string, limit: number): string {
   return kept
 }
 
-/** Asks the agent to write again what the page could not show. */
+/** Asks the agent to write again what the page could not show: ten at most. */
 export function repairRequest(problems: readonly RecordProblem[]): string {
   const shown = problems.slice(0, 10)
   const rest = problems.length - shown.length

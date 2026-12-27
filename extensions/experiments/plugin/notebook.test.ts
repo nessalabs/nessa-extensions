@@ -219,6 +219,13 @@ describe("what the agent is told", () => {
     const all = [
       opening("e1e1e1e1", { ...made, limits, place }, "i".repeat(maxInstructionBytes)),
       planning("e1e1e1e1"),
+      planning(
+        "e1e1e1e1",
+        Array.from({ length: 40 }, () => ({
+          key: "k".repeat(40),
+          message: "測".repeat(900),
+        })),
+      ),
       moving("e1e1e1e1", "f".repeat(400)),
       approval("e1e1e1e1", made, limits),
       approval("e1e1e1e1", { ...made, place }, limits, machine),

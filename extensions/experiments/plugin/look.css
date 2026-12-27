@@ -1365,9 +1365,6 @@ svg.i {
   .steps li button {
     grid-template-columns: 20px minmax(0, 1fr) 62px;
   }
-  .big {
-    font-size: 44px;
-  }
 }
 
 /* Second version */
@@ -3337,7 +3334,7 @@ svg.chat {
   align-items: center;
   justify-content: space-between;
   min-height: 36px;
-  padding: 2px 4px;
+  padding: 2px 0;
 }
 .amount1 small {
   display: block;
@@ -3432,11 +3429,16 @@ section[aria-label="Experiments"] .btn.main {
   letter-spacing: -0.02em;
 }
 section[aria-label="Experiments"] .head .acts {
+  margin-right: 0;
   padding-top: 0;
   align-items: center;
 }
 .popped.popped {
   z-index: 30;
+}
+.stepper,
+.stepper input {
+  flex: none;
 }
 .stepper input {
   width: 44px;
@@ -3876,7 +3878,15 @@ section[aria-label="Experiments"] .head .acts {
   opacity: 1;
 }
 .rows .holder > .more-of {
-  top: 9px;
+  top: 50%;
+  translate: 0 -50%;
+}
+.rows .holder > .more-of > .ic {
+  background: none;
+  color: var(--ink2);
+}
+.rows .holder > .row {
+  padding-right: 44px;
 }
 .deeds {
   position: absolute;
@@ -3905,7 +3915,7 @@ section[aria-label="Experiments"] .head .acts {
   outline: none;
 }
 .deeds .bad {
-  color: var(--warn);
+  color: var(--bad);
 }
 .whether {
   width: min(400px, calc(100vw - 32px));
@@ -4075,6 +4085,14 @@ svg.chart:focus-visible {
   .goalrow {
     flex-wrap: wrap;
   }
+  /* What is chosen first, then who leads beside the button that starts it. */
+  .goalrow > .gap {
+    flex: 1 0 100%;
+  }
+  .runs.agents .find {
+    flex: 1 0 100%;
+    max-width: none;
+  }
 }
 @media (max-width: 760px) {
   .tools.shelves {
@@ -4114,11 +4132,17 @@ svg.chart:focus-visible {
     align-self: end;
   }
 }
+.duo > * + * {
+  margin-top: 12px;
+}
 @media (min-width: 700px) {
+  .duo > * + * {
+    margin-top: 0;
+  }
   .duo {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+    gap: 12px;
   }
   .duo > :only-child {
     grid-column: 1 / -1;
@@ -4258,7 +4282,7 @@ svg.chart:focus-visible {
   margin-top: 24px;
 }
 .corner {
-  position: absolute;
+  position: fixed;
   top: 14px;
   right: 14px;
 }
@@ -4277,7 +4301,7 @@ svg.chart:focus-visible {
   margin-top: 26px;
   padding: 15px 18px 15px 16px;
   border-radius: 16px;
-  background: var(--soft2);
+  background: var(--soft);
   font-size: 13.5px;
   line-height: 20px;
 }
@@ -4300,6 +4324,7 @@ svg.chart:focus-visible {
 }
 .ways {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 13px;
@@ -4314,6 +4339,11 @@ svg.chart:focus-visible {
 }
 .ways .field {
   flex: 1;
+}
+@media (max-width: 560px) {
+  .ways .btn {
+    padding: 0 9px;
+  }
 }
 .btn.soft {
   background: var(--soft3);
@@ -4424,7 +4454,11 @@ svg.chart:focus-visible {
     flex-wrap: wrap;
   }
   .top-right {
+    flex-wrap: wrap;
     margin: 0;
+  }
+  .top-right > .pill {
+    flex: none;
   }
 }
 .popped .line .choose {

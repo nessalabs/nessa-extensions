@@ -71,20 +71,29 @@ export function Widen({ onClick }: { readonly onClick: () => void }) {
 
 /** A question over the page, for what can't be taken back. */
 export function Whether({
+  title,
   children,
   onClose,
 }: {
+  readonly title: string
   readonly children: ReactNode
   readonly onClose: () => void
 }) {
   const box = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
-    if (box.current?.open === false) box.current.showModal()
+    const from = document.activeElement
+    const own = box.current
+    if (own?.open === false) own.showModal()
+    return () => {
+      own?.close()
+      if (from instanceof HTMLElement) from.focus()
+    }
   }, [])
   return (
     <dialog
       ref={box}
       className="whether"
+      aria-label={title}
       onCancel={(event) => {
         event.preventDefault()
         onClose()

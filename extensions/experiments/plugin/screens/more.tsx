@@ -70,6 +70,7 @@ export function More({
               className={each.bad === true ? "bad" : ""}
               onClick={() => {
                 setOpen(false)
+                button.current?.focus()
                 each.run()
               }}
             >

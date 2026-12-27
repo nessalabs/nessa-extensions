@@ -6,7 +6,7 @@
 import { z } from "zod/v4"
 
 import { number } from "../model/values.ts"
-import { helper, limits, type Runner } from "./notebook.ts"
+import { helper, limits, maxKinds, type Runner } from "./notebook.ts"
 import type { Records } from "./records.ts"
 
 export const settingsKey = "settings"
@@ -20,7 +20,7 @@ const settings = z.strictObject({
   provider: z.string().min(1).exactOptional(),
   model: z.string().min(1).exactOptional(),
   modelName: z.string().min(1).exactOptional(),
-  helpers: z.array(helper).max(8).exactOptional(),
+  helpers: z.array(helper).max(maxKinds).exactOptional(),
   limits: limits.exactOptional(),
   /** The number of runs, as settings saved before `limits` say it. */
   runs: number.int().min(1).max(1_000).exactOptional(),
@@ -33,8 +33,11 @@ export type Settings = z.output<typeof settings>
 
 export type Layout = NonNullable<Settings["layout"]>
 
-/** What leads an experiment, of settings that hold more. */
-export const leadOf = ({ agent, provider, model, modelName }: Settings): Runner => ({
+/**
+ * What leads an experiment, of anything that holds more. How long it thinks is
+ * left out: Nessa takes that for a helper, not yet for a chat a page makes.
+ */
+export const leadOf = ({ agent, provider, model, modelName }: Runner): Runner => ({
   ...(agent === undefined ? {} : { agent }),
   ...(provider === undefined ? {} : { provider }),
   ...(model === undefined ? {} : { model }),
