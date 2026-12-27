@@ -315,6 +315,7 @@ export function Folder({
       <button
         type="button"
         className="chip"
+        data-unset={value === undefined || undefined}
         title={value}
         aria-label={value === undefined ? empty : `Folder: ${value}`}
         disabled={pick.pending}
