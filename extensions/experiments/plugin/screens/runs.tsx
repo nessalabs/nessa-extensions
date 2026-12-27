@@ -15,7 +15,7 @@ import {
   type Run,
 } from "../view.ts"
 import { useWidth } from "./charts.tsx"
-import { Dot, Face, Icon, Pill, Progress, VerdictMark } from "./parts.tsx"
+import { Dot, Face, Icon, many, Pill, Progress, VerdictMark } from "./parts.tsx"
 import type { Go } from "./place.ts"
 import { Choose } from "./menu.tsx"
 
@@ -108,8 +108,8 @@ function columnsOf(
           ""
         ) : (
           <span className="by">
-            <Face name={run.agent.name} leads={run.agent.leads} size={20} />
-            {run.agent.name}
+            <Face name={run.agent.name} leads={run.agent.leads} size={18} />
+            <span className="clip">{run.agent.name}</span>
           </span>
         ),
     },
@@ -148,20 +148,20 @@ function fitting(width: number, guarded: boolean): readonly ColumnId[] {
     "score",
     "change",
     "verdict",
-    ...(guarded ? (["guard"] as const) : []),
+    ...(guarded && width >= 980 ? (["guard"] as const) : []),
     "agent",
     ...(width < 980 && guarded ? [] : (["took"] as const)),
   ]
 }
 
 const widths: Readonly<Partial<Record<ColumnId, number>>> = {
-  n: 70,
-  score: 92,
-  change: 112,
-  verdict: 140,
-  agent: 92,
-  guard: 84,
-  took: 88,
+  n: 62,
+  score: 82,
+  change: 104,
+  verdict: 134,
+  agent: 116,
+  guard: 88,
+  took: 72,
 }
 
 export function RunsTable({
@@ -286,7 +286,11 @@ export function RunsTable({
               <col
                 key={id}
                 style={{
-                  width: slim ? { verdict: 34, score: 92 }[id as string] : widths[id],
+                  width: slim
+                    ? { verdict: 34, score: 92 }[id as string]
+                    : id === "score"
+                      ? Math.min(124, Math.max(82, 26 + all.score.name.length * 7))
+                      : widths[id],
                 }}
               />
             ))}
@@ -470,8 +474,8 @@ export function RunsTable({
         {pages < 2 ? null : (
           <div className="pages">
             <span className="sub num">
-              {page * pageSize + 1} to {Math.min(list.length, (page + 1) * pageSize)} of{" "}
-              {list.length}
+              {many(page * pageSize + 1)} to{" "}
+              {many(Math.min(list.length, (page + 1) * pageSize))} of {many(list.length)}
             </span>
             <button
               type="button"
@@ -534,3 +538,6 @@ export function whyOf(run: Run): string {
     return "Stopped before it finished, so it has no score. What it cost still counts."
   return run.why === "" ? "The agent gave no reason." : run.why
 }
+
+/** Whether a reason only says again how much the score moved. */
+export const justUp = (why: string) => /^(Up|Down) [\d.]+ ?\S+\.$/.test(why)

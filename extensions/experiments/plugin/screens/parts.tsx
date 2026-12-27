@@ -29,8 +29,17 @@ const paths = {
   close: "m4 4 8 8m0-8-8 8",
   find: "M7 2.8a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4zm3.1 7.3 3.1 3.1",
   ask: "M2.8 3.2h10.4v7.3H8l-3 2.6v-2.6H2.8z",
-  sliders: "M3 5h5m3 0h2M3 11h2m3 0h5M9.5 3.5v3M6.5 9.5v3",
   grid: "M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM9 9h4v4H9z",
+  widen: "M9.5 2.8h3.7v3.7M6.5 13.2H2.8V9.5M13 3 9.2 6.8M3 13l3.8-3.8",
+  more: "M3.6 8h.01M8 8h.01M12.4 8h.01",
+  folder:
+    "M2.5 4.8c0-.7.5-1.3 1.2-1.3h2.6l1.5 1.6h4.5c.7 0 1.2.6 1.2 1.3v5c0 .7-.5 1.3-1.2 1.3H3.7c-.7 0-1.2-.6-1.2-1.3z",
+  guard: "M8 2.4 12.8 4v3.8c0 2.8-2 4.9-4.8 5.9-2.8-1-4.8-3.1-4.8-5.9V4z",
+  people:
+    "M6 7.6a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6zM2 13c.3-2.2 1.8-3.4 4-3.4s3.7 1.2 4 3.4M10.6 3.3a2.2 2.2 0 0 1 0 4.1M11.8 9.9c1.3.5 2.1 1.5 2.3 3.1",
+  computer: "M3.5 3.5h9v6.2h-9zM2 12.5h12",
+  cloud: "M4.6 12.4a2.9 2.9 0 0 1-.3-5.8 3.9 3.9 0 0 1 7.5.8 2.5 2.5 0 0 1-.3 5z",
+  timer: "M8 4.2a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 0 0 0-9.6zM8 6.6v2.6l1.7 1M6.6 2.2h2.8",
   list: "M3 4h10M3 8h10M3 12h10",
   settings:
     "M8 5.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4zM8 1.8v1.8m0 8.8v1.8M1.8 8h1.8m8.8 0h1.8M3.6 3.6l1.3 1.3m6.2 6.2 1.3 1.3m0-8.8-1.3 1.3m-6.2 6.2-1.3 1.3",
@@ -54,10 +63,6 @@ const signs = {
   document: [
     "M8 2.5h6.2L19.5 8v10.5a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3v-13a3 3 0 0 1 3-3z",
     "M8.8 12h6.4M8.8 16h4",
-  ],
-  sliders: [
-    "M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4z",
-    "M7.5 9.5h9M7.5 14.5h9M14 8v3M10 13v3",
   ],
   play: ["M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19z", "M10.2 8.6v6.8l5.4-3.4z"],
   pencil: [
@@ -167,9 +172,12 @@ export function Faces({
 }) {
   return (
     <span className="faces" role="img" aria-label={`${members.length} agents`}>
-      {members.slice(0, 6).map((each) => (
+      {members.slice(0, 3).map((each) => (
         <Face key={each.id} name={each.name} leads={each.leads} size={size} />
       ))}
+      {members.length > 3 ? (
+        <b className="num">{members.length.toLocaleString("en-US")}</b>
+      ) : null}
     </span>
   )
 }
@@ -298,7 +306,7 @@ export function Pill<Id extends string>({
             onClick={() => onChange(each.id)}
           >
             {each.name}
-            {each.count === undefined ? null : <b className="num">{each.count}</b>}
+            {each.count === undefined ? null : <b className="num">{many(each.count)}</b>}
           </button>
         )
       })}
@@ -340,6 +348,8 @@ export function Trouble({ of }: { readonly of: string | undefined }) {
     </p>
   )
 }
+
+export const many = (n: number) => n.toLocaleString("en-US")
 
 /** One line to say something in. What was typed stays until it is sent. */
 export function Say({

@@ -78,7 +78,7 @@ plugin/           Experiments as a Nessa plugin, on the client Nessa gives the p
   records.ts      the page's copy of its records, page by page
   notebook.ts     the records as experiments: shapes, defaults, what is left out
   brief.ts        what the agents are told at each step, with the records to write
-  settings.ts     the plugin's settings record, and the agents Nessa can run
+  settings.ts     the plugin's settings record: what a new experiment starts with
   chats.ts        what Nessa says of the plugin's chats: which are at work
   machines.ts     what can be rented and for how much, and the machine an experiment has
   words.ts        money and time as a person reads them
@@ -88,14 +88,18 @@ plugin/           Experiments as a Nessa plugin, on the client Nessa gives the p
   theme.ts        Nessa's theme and tokens, followed
   store.ts        reads what changed, does what a person asks, and keeps the limits
   screens/        the screens: props in
-    list.tsx, setup.tsx, settings.tsx      every experiment, a new one, the settings
+    list.tsx, new.tsx, settings.tsx        every experiment, a new one, the settings
+    setup.tsx                              one whose plan is still to be approved
     experiment.tsx                         one experiment's head, tabs and what opens over them
     overview.tsx, agents.tsx, runs.tsx, run.tsx   its tabs, one agent, one run, runs compared
-    asks.tsx, limits.tsx                   questions to answer, and when it stops
+    learned.tsx                            what the agents found worth knowing
+    choices.tsx, where.tsx, limits.tsx     what a person chooses for one, each in a small panel
+    asks.tsx                               questions to answer
     piece.tsx                              an agent's own HTML, in a frame inside this one
-    charts.tsx, art.tsx, menu.tsx, parts.tsx, place.ts   what the screens are made of
+    charts.tsx, art.tsx, menu.tsx, more.tsx, pop.tsx, whole.tsx, parts.tsx, place.ts, tall.ts
+                                           what the screens are made of
   look.css        how all of it looks, in Nessa's own colours
-  plugin-app.tsx  which screen is open
+  plugin-app.tsx  which screen this tab shows, and what opens in a tab of its own
   main.tsx, index.html  the document the build inlines into one file
 vite.config.ts    the build: dist/main.js the bin, dist/app the app, dist/plugin the plugin
 ```
@@ -373,8 +377,9 @@ node extensions/experiments/verification/plugin.mjs --browser chromium
 ```
 
 It opens the built plugin page in a frame sandboxed as Nessa's is and drives it
-through Nessa's messages: settings, an experiment from its goal to a kept run, a question
-answered, a suggested machine taken, the plan approved, the machine rented and given back, a record repaired, stopping, and deleting it. Its host answers from memory, so it does not establish
+through Nessa's messages: a goal on the empty page, the folder its lead asks for, its
+plan opened as a document, a machine rented once the plan is approved and given back, a
+kept run, a record repaired, stopping, the settings, and deleting it from the list. Its host answers from memory, so it does not establish
 what Nessa allows; nessa-agent's `app-frame-records` and `app-frame-open-chat` stories do that part.
 
 The large-input verifier runs after `pnpm build`:

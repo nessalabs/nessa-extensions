@@ -18,6 +18,30 @@ export interface NewChat {
   readonly model?: string
 }
 
+/** A tab beside the page: the page once more, at a place it names, or a document. */
+export type Tab =
+  | { readonly kind: "view"; readonly at: string; readonly title: string }
+  | {
+      readonly kind: "artifact"
+      readonly sessionId: string
+      readonly artifactId: string
+    }
+
+/** A model as the person picked it in Nessa's own list. */
+export interface PickedModel {
+  readonly provider: string
+  readonly modelId: string
+  readonly level?: string
+  readonly name: string
+  readonly agent: string
+}
+
+export interface PickedFolder {
+  readonly machine: string
+  readonly machineName: string
+  readonly path: string
+}
+
 export interface MachineGroup {
   readonly cloud: string
   readonly group: string
@@ -58,9 +82,9 @@ export function computeOf({ client }: Pick<Nessa, "client">): Compute | undefine
     : undefined
 }
 
-/** Whether this Nessa has its calls by topic. An older one has a client without them. */
-export const isCurrent = ({ client }: { readonly client: object }): boolean =>
-  "sessions" in client
+/** Whether this Nessa has all the page needs. An older one lacks its pickers. */
+export const isCurrent = (nessa: { readonly client: object }): boolean =>
+  "sessions" in nessa.client && "pick" in nessa
 
 /** The part of `NessaPage` (`@nessa/client` in nessalabs/nessa-agent) used here. */
 export interface Nessa {
@@ -94,13 +118,26 @@ export interface Nessa {
         readonly turnId: string
       }): Promise<unknown>
     }
+    readonly window?: { openTab(tab: Tab): Promise<unknown> }
     readonly machines?: Partial<Compute>
   }
   /** The code a call was refused with, whichever error it rejected with. */
   refusal(cause: unknown): string | undefined
   readonly theme: "light" | "dark"
-  /** The page's own project, once Nessa has read it, then each change. */
-  onContext(handler: (context: { readonly projectId?: string }) => void): () => void
+  /** The page's own project, once Nessa has read it, then each change; and what its tab shows. */
+  onContext(
+    handler: (context: { readonly projectId?: string; readonly at?: string }) => void,
+  ): () => void
+  /** Asks the person with Nessa's own window, after a press. Null when they closed it. */
+  pick(what: {
+    readonly kind: "folder"
+    readonly asks?: string
+    readonly here: true
+  }): Promise<PickedFolder | null>
+  pick(what: {
+    readonly kind: "model"
+    readonly value?: Pick<PickedModel, "provider" | "modelId" | "level">
+  }): Promise<PickedModel | null>
   open(what: { readonly kind: "session"; readonly sessionId: string }): Promise<unknown>
 }
 
@@ -122,7 +159,7 @@ const said: Readonly<Record<string, string>> = {
   session_deleted: "The agent's chat was deleted.",
   record_limit_reached:
     "There is no room for more. Delete an experiment you no longer need.",
-  revision_moved: "This was changed in another window. Go back and open it again.",
+  revision_moved: "This was changed in another window. Try again.",
   plugin_limit_reached: "Too many experiments are running. Try again when one ends.",
   vault_locked: "Nessa is locked. Unlock it in its Settings, then try again.",
   compute_not_configured: "This Nessa can't rent machines.",
@@ -142,6 +179,13 @@ const said: Readonly<Record<string, string>> = {
     "The provider did not say whether the machine started. Look in Nessa's Settings, under Accounts.",
   compute_left_running:
     "A machine may still be running. Look in Nessa's Settings, under Accounts.",
+  app_tab_needs_press: "Press it once more.",
+  app_pick_needs_press: "Press it once more.",
+  app_pick_open: "Nessa's window is open already.",
+  app_tabs_not_drawn: "Nessa can't show it here. Open its chat.",
+  plugin_tabs_off:
+    "Experiments may not open tabs. Turn that on in Nessa's Settings, under Plugins.",
+  plugin_tab_not_its_own: "Nessa can't find it any more.",
   agent_not_configured:
     "That agent isn't set up in Nessa. Set it up there, or make a new experiment with another.",
 }

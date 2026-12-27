@@ -6,127 +6,219 @@ import type { Limits } from "../notebook.ts"
 import {
   ago,
   better,
-  counted,
   dollars,
   duration,
   listOf,
   measured,
   short,
   signed,
-  summary,
   written,
   type Experiment,
   type Run,
 } from "../view.ts"
 import type { MachineState } from "../store.ts"
-import { Status } from "./agents.tsx"
+import { active, doing, groupAt, showAll } from "./agents.tsx"
 import { Chart, chartsFor, Key, LaneMap, type ChartId } from "./charts.tsx"
+import { Learned } from "./learned.tsx"
 import { LimitsEditor } from "./limits.tsx"
-import { Confirm, Dot, Face, Icon, Pill, Progress, Say, VerdictMark } from "./parts.tsx"
+import { Confirm, Dot, Face, Icon, many, Pill, Say, VerdictMark } from "./parts.tsx"
 import { Pieces } from "./piece.tsx"
 import type { Go } from "./place.ts"
+import { Tall } from "./tall.ts"
+import { Whole, Widen } from "./whole.tsx"
 
-function Standing({
-  experiment,
-  go,
-}: {
-  readonly experiment: Experiment
-  readonly go: Go
-}) {
-  const { metric, score, start, best, up, kept, settled, guards, money, minutes, state } =
-    experiment
+function Standing({ experiment, go }: { experiment: Experiment; go: Go }) {
+  const {
+    metric,
+    score,
+    start,
+    best,
+    up,
+    kept,
+    settled,
+    guards,
+    money,
+    minutes,
+    target,
+  } = experiment
   const charts = chartsFor(experiment)
   const [picked, setPicked] = useState<ChartId | undefined>()
+  const [whole, setWhole] = useState(false)
   const chart = charts.find((each) => each.id === picked) ?? charts[0]
+  if (metric === undefined || score === undefined) return null
   const gain =
     best?.score === undefined || start === undefined ? undefined : best.score - start
+  const guard = guards[0]
+  const held =
+    guard === undefined
+      ? undefined
+      : best === undefined
+        ? guard.start
+        : measured(best, guard)
+  if (settled.length === 0 || start === undefined || chart === undefined)
+    return (
+      <section className="card first" aria-label="Where it stands">
+        <span className="sub">{metric.name}</span>
+        <b className="num">{written(metric, score)}</b>
+        {target === undefined ? null : (
+          <span className="sub num">Goal {written(metric, target)}</span>
+        )}
+      </section>
+    )
+  const pick =
+    charts.length < 2 ? null : (
+      <Pill small label="Chart" options={charts} value={chart.id} onChange={setPicked} />
+    )
+  const open = (run: { n: number }) => {
+    setWhole(false)
+    go({ at: "run", run: run.n })
+  }
   return (
-    <section className="card" aria-label="Where it stands">
-      <div className="hero">
+    <section className="card stand" aria-label="Where it stands">
+      <header>
         <div>
-          <p className="sub">{metric?.name ?? "The score"}</p>
-          <div className="bigrow">
-            <span className={score === undefined ? "big mid" : "big"}>
-              {metric === undefined || score === undefined
-                ? "Not measured yet"
-                : written(metric, score)}
-            </span>
-            {gain === undefined || metric === undefined ? null : (
-              <span className={better(up, gain, 0) ? "num delta good" : "num delta sub"}>
+          <p className="sub">{metric.name}</p>
+          <p className="score num">
+            {written(metric, score)}
+            {gain === undefined ? null : (
+              <span className={better(up, gain, 0) ? "good" : "sub"}>
                 {signed(metric, gain)}
               </span>
             )}
-          </div>
-          <p className="sub num small">
-            {metric === undefined || start === undefined
-              ? ""
-              : best === undefined
-                ? "as it was at the start"
-                : `from ${written(metric, start)} at the start`}
           </p>
         </div>
-        <dl className="fact">
+        <div className="top-right">
+          {pick}
+          <Widen onClick={() => setWhole(true)} />
+        </div>
+      </header>
+      <Tall.Provider value={190}>
+        <Chart id={chart.id} experiment={experiment} onOpen={open} />
+      </Tall.Provider>
+      <dl className="facts">
+        <div>
+          <dt>Start</dt>
+          <dd>{written(metric, start)}</dd>
+        </div>
+        <div>
           <dt>Kept</dt>
           <dd>
-            {kept.length} of {settled.length}
+            {many(kept.length)} of {many(settled.length)}
           </dd>
-        </dl>
-        {guards.slice(0, 1).map((guard) => {
-          const value = best === undefined ? guard.start : measured(best, guard)
-          return value === undefined ? null : (
-            <dl key={guard.id} className="fact">
-              <dt>{guard.name}</dt>
-              <dd>{guard.format(value)}</dd>
+        </div>
+        {guard === undefined || held === undefined ? null : (
+          <div>
+            <dt>{guard.name}</dt>
+            <dd>
+              {guard.format(held)}
               {guard.bound === undefined ? null : (
-                <dd className="sub">limit {guard.format(guard.bound)}</dd>
+                <small> of {guard.format(guard.bound)}</small>
               )}
-            </dl>
-          )
-        })}
-        <dl className="fact">
-          <dt>{money === undefined ? "Time" : "Spent"}</dt>
-          <dd>
-            {money === undefined
-              ? duration(minutes)
-              : experiment.machine?.cost === undefined
-                ? dollars(money)
-                : estimate(money)}
-          </dd>
-          <dd className="sub">
-            {money === undefined ? "" : `${duration(minutes)}, `}on{" "}
-            {experiment.machine === undefined
-              ? "this computer"
-              : cloudNames[experiment.machine.held.cloud]}
-          </dd>
-        </dl>
+            </dd>
+          </div>
+        )}
+        {money === undefined ? null : (
+          <div>
+            <dt>Spent</dt>
+            <dd>{dollars(money)}</dd>
+          </div>
+        )}
+        <div>
+          <dt>Time</dt>
+          <dd>{duration(minutes)}</dd>
+        </div>
+      </dl>
+      {whole ? (
+        <Whole title={metric.name} onClose={() => setWhole(false)}>
+          <div className="top-right">
+            {pick}
+            <Key id={chart.id} experiment={experiment} />
+          </div>
+          <Chart id={chart.id} experiment={experiment} onOpen={open} />
+        </Whole>
+      ) : null}
+    </section>
+  )
+}
+
+function Now({
+  experiment,
+  go,
+  onSuggest,
+}: {
+  experiment: Experiment
+  go: Go
+  onSuggest: (text: string) => Promise<void>
+}) {
+  const { members, runs, state } = experiment
+  const progress = new Map(
+    runs.filter((run) => run.open).map((run) => [run.n, run.progress ?? 0]),
+  )
+  const busy = members.filter(active)
+  const first = [...busy]
+    .sort(
+      (one, other) =>
+        groupAt(one) - groupAt(other) ||
+        (progress.get(other.run ?? 0) ?? 0) - (progress.get(one.run ?? 0) ?? 0),
+    )
+    .slice(0, 5)
+  return (
+    <section className="card">
+      <div className="cardhead">
+        <h2>
+          Working now
+          {busy.length > first.length ? (
+            <span className="sub num">{many(busy.length)}</span>
+          ) : null}
+        </h2>
+        {members.length > first.length ? (
+          <button
+            type="button"
+            className="quiet edge"
+            onClick={() => {
+              showAll(experiment.entry.id)
+              go({ at: "agents" })
+            }}
+          >
+            Show all {many(members.length)}
+          </button>
+        ) : null}
       </div>
-      <p className="sumup">{summary(experiment)}</p>
-      {settled.length === 0 || start === undefined || chart === undefined ? (
-        <p className="nochart sub">
-          {state === "done"
-            ? "No run was finished, so there is nothing to draw."
-            : "The chart starts with the first result."}
-        </p>
-      ) : (
-        <>
-          {charts.length < 2 ? null : (
-            <div className="charts">
-              <Pill
-                small
-                label="Chart"
-                options={charts}
-                value={chart.id}
-                onChange={setPicked}
-              />
-            </div>
-          )}
-          <Chart
-            id={chart.id}
-            experiment={experiment}
-            onOpen={(run) => go({ at: "run", run: run.n })}
-          />
-          <Key id={chart.id} experiment={experiment} />
-        </>
+      {first.length === 0 ? null : (
+        <ul className="now5">
+          {first.map((member) => {
+            const at = progress.get(member.run ?? 0)
+            return (
+              <li key={member.id}>
+                <button
+                  type="button"
+                  onClick={() => go({ at: "agent", agent: member.id })}
+                >
+                  <Face
+                    name={member.name}
+                    leads={member.leads}
+                    size={22}
+                    busy={member.status.tone === "on"}
+                  />
+                  <b>{member.name}</b>
+                  <span className="sub clip" title={doing(member)}>
+                    {doing(member) || member.status.word}
+                  </span>
+                  <span className="sub num">
+                    {at === undefined ? "" : `${Math.round(at * 100)}%`}
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {state === "paused" ? null : (
+        <Say
+          label="Suggest something to try"
+          sent="The lead has it. It gets a run, unless it was tried already."
+          onSay={onSuggest}
+        />
       )}
     </section>
   )
@@ -150,7 +242,7 @@ function Step({
         className={wide ? "wide" : ""}
         onClick={() => go({ at: "run", run: run.n })}
       >
-        <Face name={run.agent?.name ?? ""} leads={run.agent?.leads ?? true} size={20} />
+        <Face name={run.agent?.name ?? ""} leads={run.agent?.leads ?? true} size={18} />
         <span className="clip">{run.title}</span>
         {children}
       </button>
@@ -169,7 +261,6 @@ function Worked({
   const best = [...kept].sort(
     (one, other) => Math.abs(other.change ?? 0) - Math.abs(one.change ?? 0),
   )
-  const most = Math.abs(best[0]?.change ?? 0) || 1
   return (
     <section className="card fill">
       <div className="cardhead">
@@ -185,9 +276,6 @@ function Worked({
         {best.length > 0 && metric !== undefined
           ? best.slice(0, 6).map((run) => (
               <Step key={run.n} run={run} go={go}>
-                <span className="fall">
-                  <i style={{ width: `${(Math.abs(run.change ?? 0) / most) * 100}%` }} />
-                </span>
                 <span className="gain good">
                   {run.change === undefined ? "" : signed(metric, run.change)}
                 </span>
@@ -234,75 +322,6 @@ function Failed({
           </li>
         ) : null}
       </ol>
-    </section>
-  )
-}
-
-function Now({
-  experiment,
-  go,
-  onSuggest,
-}: {
-  readonly experiment: Experiment
-  readonly go: Go
-  readonly onSuggest: (text: string) => Promise<void>
-}) {
-  const { members, runs, state } = experiment
-  return (
-    <section className="card fill">
-      <div className="cardhead">
-        <h2>Right now</h2>
-        <button type="button" className="quiet edge" onClick={() => go({ at: "agents" })}>
-          All agents
-          <Icon name="next" />
-        </button>
-      </div>
-      <ul className="now">
-        {[...members]
-          .sort(
-            (one, other) =>
-              Number(other.run !== undefined) - Number(one.run !== undefined),
-          )
-          .slice(0, 5)
-          .map((member) => {
-            const run = runs.find((each) => each.n === member.run)
-            return (
-              <li key={member.id}>
-                <button
-                  type="button"
-                  onClick={() => go({ at: "agent", agent: member.id })}
-                >
-                  <Face
-                    name={member.name}
-                    leads={member.leads}
-                    size={32}
-                    busy={member.status.tone === "on"}
-                  />
-                  <span>
-                    <span className="t">
-                      <b>{member.name}</b>
-                      <Status member={member} />
-                      <span className="sub num end1">
-                        {run?.progress === undefined
-                          ? ""
-                          : `${Math.round(run.progress * 100)}%`}
-                      </span>
-                    </span>
-                    <span className="sub clip">{member.status.line}</span>
-                    <Progress run={run} />
-                  </span>
-                </button>
-              </li>
-            )
-          })}
-      </ul>
-      {state === "paused" ? null : (
-        <Say
-          label="Suggest something to try"
-          sent="The lead has it. It gets a run, unless it was tried already."
-          onSay={onSuggest}
-        />
-      )}
     </section>
   )
 }
@@ -354,7 +373,13 @@ function Stopping({
                 <li key={stop.id}>
                   <span>{stop.name}</span>
                   <span className="num">
-                    <b>{stop.now}</b> of {stop.max}
+                    {stop.now === "not measured" ? (
+                      <b>{stop.max}</b>
+                    ) : (
+                      <>
+                        <b>{stop.now}</b> of {stop.max}
+                      </>
+                    )}
                   </span>
                   <span className="track">
                     <i
@@ -379,9 +404,7 @@ function Stopping({
           )}
           {over || stops.length === 0 ? null : (
             <p className="sub small above">
-              {stops.length > 1 ? "Whichever comes first. " : ""}
-              Kept while this page or another Nessa window has Experiments open; the lead
-              knows the limits too.
+              Checked while Experiments is open in a window.
             </p>
           )}
         </>
@@ -484,49 +507,6 @@ function MachineCard({
   )
 }
 
-function Learned({
-  experiment,
-  go,
-}: {
-  readonly experiment: Experiment
-  readonly go: Go
-}) {
-  const notes = [...experiment.entry.notes].reverse().slice(0, 6)
-  return (
-    <section className="card">
-      <div className="cardhead">
-        <h2>Worth knowing</h2>
-      </div>
-      {notes.length === 0 ? (
-        <p className="sub">The lead writes here what it learns.</p>
-      ) : (
-        <div className="know">
-          {notes.map((note, index) => {
-            const run = experiment.runs.find((each) => each.n === note.run)
-            return (
-              <div key={index}>
-                {note.title === undefined ? null : <b>{note.title}</b>}
-                <p>
-                  {note.text}{" "}
-                  {run === undefined ? null : (
-                    <button
-                      type="button"
-                      className="link"
-                      onClick={() => go({ at: "run", run: run.n })}
-                    >
-                      Run {run.n}
-                    </button>
-                  )}
-                </p>
-              </div>
-            )
-          })}
-        </div>
-      )}
-    </section>
-  )
-}
-
 /** The last thing the person said, until its agents have written since. */
 function Heard({
   experiment,
@@ -562,25 +542,41 @@ export function OverviewTab({
   machineState,
   onGiveBack,
 }: {
-  readonly experiment: Experiment
-  readonly now: number
-  readonly go: Go
-  readonly machineState: MachineState | undefined
-  readonly onGiveBack: () => Promise<void>
-  readonly onSuggest: (text: string) => Promise<void>
-  readonly onLimit: (limits: Limits) => Promise<void>
+  experiment: Experiment
+  now: number
+  go: Go
+  machineState: MachineState | undefined
+  onGiveBack: () => Promise<void>
+  onSuggest: (text: string) => Promise<void>
+  onLimit: (limits: Limits) => Promise<void>
 }) {
-  const { best, state } = experiment
+  const { best, state, settled } = experiment
+  const lost = settled.some((run) => run.verdict !== "kept")
   return (
     <div className="stack">
       <Heard experiment={experiment} now={now} />
-      <Standing experiment={experiment} go={go} />
-      <MachineCard
-        experiment={experiment}
-        now={now}
-        machineState={machineState}
-        onGiveBack={onGiveBack}
-      />
+      <div className="main2">
+        <div>
+          <Standing experiment={experiment} go={go} />
+          {state === "running" || state === "still" ? (
+            <Now experiment={experiment} go={go} onSuggest={onSuggest} />
+          ) : null}
+          {settled.length === 0 ? null : <Worked experiment={experiment} go={go} />}
+          {state === "done" && lost ? <Failed experiment={experiment} go={go} /> : null}
+        </div>
+        <div>
+          <Stopping experiment={experiment} onLimit={onLimit} />
+          {experiment.entry.notes.length === 0 ? null : (
+            <Learned experiment={experiment} go={go} />
+          )}
+          <MachineCard
+            experiment={experiment}
+            now={now}
+            machineState={machineState}
+            onGiveBack={onGiveBack}
+          />
+        </div>
+      </div>
       {best === undefined ? null : (
         <Pieces
           experiment={experiment}
@@ -597,18 +593,6 @@ export function OverviewTab({
           }
         />
       )}
-      <div className="two">
-        <Worked experiment={experiment} go={go} />
-        {state === "done" ? (
-          <Failed experiment={experiment} go={go} />
-        ) : (
-          <Now experiment={experiment} go={go} onSuggest={onSuggest} />
-        )}
-      </div>
-      <div className="two">
-        <Stopping experiment={experiment} onLimit={onLimit} />
-        <Learned experiment={experiment} go={go} />
-      </div>
     </div>
   )
 }
@@ -623,7 +607,8 @@ export function ApproachesTab({
   /** Shows an approach's runs. */
   readonly onArea: (id: string) => void
 }) {
-  const { approaches, runs, metric, up, state } = experiment
+  const { approaches, runs, metric, up } = experiment
+  const [whole, setWhole] = useState(false)
   if (approaches.length === 0)
     return (
       <section className="card">
@@ -636,12 +621,23 @@ export function ApproachesTab({
         <section className="card">
           <div className="cardhead">
             <h2>Where it has looked</h2>
-            <span className="sub">The line joins what was kept</span>
+            <Widen onClick={() => setWhole(true)} />
           </div>
           <LaneMap
             experiment={experiment}
             onOpen={(run) => go({ at: "run", run: run.n })}
           />
+          {whole ? (
+            <Whole title="Where it has looked" onClose={() => setWhole(false)}>
+              <LaneMap
+                experiment={experiment}
+                onOpen={(run) => {
+                  setWhole(false)
+                  go({ at: "run", run: run.n })
+                }}
+              />
+            </Whole>
+          ) : null}
         </section>
       ) : null}
       <div className="apps">
@@ -650,7 +646,6 @@ export function ApproachesTab({
           const settled = own.filter((run) => !run.open)
           const kept = settled.filter((run) => run.verdict === "kept")
           const gained = kept.reduce((sum, run) => sum + (run.change ?? 0), 0)
-          const last = settled.slice(-2)
           return (
             <button
               key={each.id}
@@ -663,38 +658,30 @@ export function ApproachesTab({
                 {each.name}
               </span>
               <span className="idea">{each.idea}</span>
-              <span className="nums">
-                <span>
-                  <b className={kept.length > 0 && better(up, gained, 0) ? "good" : ""}>
-                    {kept.length === 0 || metric === undefined
-                      ? "0"
-                      : signed(metric, gained)}
-                  </b>
-                  gained
+              {settled.length === 0 ? null : (
+                <span className="nums">
+                  <span>
+                    <b className={kept.length > 0 && better(up, gained, 0) ? "good" : ""}>
+                      {kept.length === 0 || metric === undefined
+                        ? "0"
+                        : signed(metric, gained)}
+                    </b>
+                  </span>
+                  <span>
+                    <b>
+                      {kept.length} of {settled.length}
+                    </b>
+                    kept
+                  </span>
                 </span>
-                <span>
-                  <b>
-                    {kept.length} of {settled.length}
-                  </b>
-                  kept
+              )}
+              {own.length > 12 ? null : (
+                <span className="marks" style={{ color: `var(--c${each.hue})` }}>
+                  {own.slice(-24).map((run) => (
+                    <i key={run.n} className={run.verdict} />
+                  ))}
                 </span>
-              </span>
-              <span className="marks" style={{ color: `var(--c${each.hue})` }}>
-                {own.slice(-24).map((run) => (
-                  <i key={run.n} className={run.verdict} />
-                ))}
-              </span>
-              <span className="sub small">
-                {settled.length === 0
-                  ? "Not tried yet"
-                  : state === "done"
-                    ? counted(settled.length, "run")
-                    : kept.length === 0
-                      ? "Nothing found yet"
-                      : last.length === 2 && last.every((run) => run.verdict !== "kept")
-                        ? "Slowing down"
-                        : "Still paying off"}
-              </span>
+              )}
             </button>
           )
         })}

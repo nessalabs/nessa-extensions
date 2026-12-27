@@ -4,8 +4,8 @@
  * `notebook.ts`'s; `notebook.test.ts` parses every example here with them.
  */
 import { cloudNames, type Machine, type Place } from "./machines.ts"
-import type { About, Helper, Limits, Question, RecordProblem } from "./notebook.ts"
-import { root } from "./notebook.ts"
+import type { About, Limits, Question, RecordProblem, Runner } from "./notebook.ts"
+import { limitsOf, root } from "./notebook.ts"
 
 /** The most one message to an agent holds, in UTF-8 bytes. Nessa's own limit. */
 export const maxMessageBytes = 8_192
@@ -25,14 +25,14 @@ export const examples = {
     hours: 6,
     why: "Each run takes minutes, and your computer stays free.",
   },
+  folder: {
+    text: "Which folder has the code?",
+    why: "I need it to measure and to change things.",
+    wants: "folder",
+  },
   document: {
-    parts: [
-      { title: "What we want", text: "More questions answered correctly." },
-      { title: "How we measure it", text: "pnpm eval on the 400 real questions." },
-      { title: "What must not get worse", text: "Cost per answer, by at most 10%." },
-      { title: "What we may touch", text: "Only prompts/, each change on a branch." },
-    ],
-    tries: [{ name: "The instructions", text: "Spell out the rules it gets wrong." }],
+    artifact: "0123456789abcdef0123456789abcdef",
+    about: "Clearer instructions first, each measured on the 400 real questions.",
   },
   plan: {
     metric: { name: "Answered correctly", unit: "%", better: "up", decimals: 1 },
@@ -90,8 +90,12 @@ export const examples = {
 } as const
 
 const show = (each: unknown) => JSON.stringify(each)
-const by = (what: { readonly agent?: string; readonly model?: string }) =>
-  [what.agent, what.model].filter((each) => each !== undefined).join(", ")
+const by = (what: Runner) =>
+  [
+    ...(what.agent === undefined ? [] : [`agent ${what.agent}`]),
+    ...(what.model === undefined ? [] : [`model ${what.model}`]),
+    ...(what.effort === undefined ? [] : [`effort ${what.effort}`]),
+  ].join(", ")
 
 const writing =
   "Records are written with the nessa-records tool write_record. The value is JSON. Writing a key again replaces it."
@@ -99,37 +103,62 @@ const writing =
 function asking(at: string): string {
   return `If something you need is not clear, ask: write ${at}/questions/1, then /questions/2 and so on, in the shape
 ${show(examples.question)}
+When the answer is a folder, add "wants":"folder" and no options: they pick it in a window.
 Ask only what changes the work, three questions at most at a time, and end your turn. The person sees each as a card, and the answers come as a message. Never guess at what only they can know.`
 }
 
-/** The chat's first message: read the goal, ask, and wait. */
+/** What the lead writes once it knows enough. */
+const planShape = (at: string) => `## The plan
+Once nothing is unclear, write these. Use no other fields.
+1. A document for the person: a Markdown file, shown with the tool publish_file and named "Plan: " and a few words. Short plain sentences, no jargon: what we want, how we measure it, what must not get worse, what we may touch, what we try first. Leave out the helpers, the limits and where it runs: the screen shows them.
+2. Key ${at}/document: the artifactId that publish_file answered, and the plan in one sentence.
+${show(examples.document)}
+3. Key ${at}/plan: the same plan as numbers.
+${show(examples.plan)}
+better is "up" or "down". unit is written straight after a number, so " ms" has a space. target, guardrails and noise are optional; noise is what luck alone moves the metric by. In a guardrail, bound is "at-most" or "at-least", and relativeTo makes value a ratio of the start. areas are the approaches you try, 2 to 6 of them. Leave the start out: it is measured after they approve.
+Only when the work clearly needs another place than the one above, also key ${at}/place:
+${show(examples.place)}
+where is "here", "boat" (a rented computer; size small, default, large or xlarge) or "gpu" (size is the smallest that fits, such as "A10").`
+
+/** The chat's first message: read the goal, ask what is not clear, and write the plan. */
 export function opening(id: string, about: About, instructions: string): string {
   const at = `${root}${id}`
   return [
-    `You lead an experiment for a person who follows it on a screen called Experiments. An experiment tries one change at a time, measures each, and keeps only what helps. For now, only get ready: read what you need to understand the goal, change nothing, and run nothing that costs money.`,
+    `You lead an experiment for a person who follows it on a screen called Experiments. An experiment tries one change at a time, measures each, and keeps only what helps. For now, only plan it: read what you need, change nothing, and run nothing that costs money. Nothing is changed or measured until they approve the plan.`,
     `## Goal\n${about.goal}`,
     ...(about.keep === undefined ? [] : [`## Must not get worse\n${about.keep}`]),
     ...(about.folder === undefined ? [] : [`## Where to work\n${about.folder}`]),
     ...(instructions.trim() === ""
       ? []
       : [`## Standing instructions\n${instructions.trim()}`]),
+    `## Who, where and when\n${crew(about)} ${placed(about.place)} ${stopping(limitsOf(about))} The person can still change this until they approve.`,
     `## Asking\n${writing}\n${asking(at)}`,
-    `## Where it runs
-Suggest where the work should run, in the key ${at}/place, before you end this turn:
-${show(examples.place)}
-where is "here": this computer, free, for small work or what only exists here. Or "boat": a rented cloud computer without a GPU, the usual choice for work that is long, heavy or should not touch this computer; size is small (2 CPUs, 4 GB), default (4, 8 GB), large (8, 16 GB) or xlarge (16, 32 GB). Or "gpu": only when the work can't do without one; size is the smallest GPU that fits, such as "A10" or "H100". hours is how long all of it may take. why is one short sentence for the person, who decides.`,
-    `The person is choosing the helpers and the limits meanwhile. When you have asked, or have nothing to ask, end your turn. You are told when to write the plan.`,
+    planShape(at),
+    `Then end your turn. If they ask for a change, change the document with edit_artifact and write ${at}/document again, and the plan if a number changes.`,
   ].join("\n\n")
 }
 
+/** How many helpers there are, all together. */
+export const helpersOf = ({ helpers = [] }: Pick<About, "helpers">): number =>
+  helpers.reduce((sum, each) => sum + each.count, 0)
+
+/** How many work on it: all that a plan needs to know. */
+function crew(about: About): string {
+  const many = helpersOf(about)
+  if (many === 0) return "You work alone."
+  return `You lead ${many === 1 ? "one helper" : `${many} helpers`}.`
+}
+
+/** The same with what each runs on, for whoever starts them. */
 function team(about: About): string {
   const { helpers = [] } = about
-  if (helpers.length === 0) return "You work alone."
-  return `You lead these helpers: ${helpers
-    .map((each: Helper) =>
-      by(each) === "" ? each.name : `${each.name} (on ${by(each)})`,
-    )
-    .join(", ")}.`
+  if (helpers.every((group) => group.name === undefined && by(group) === ""))
+    return crew(about)
+  const each = helpers.map((group) => {
+    const what = group.name ?? String(group.count)
+    return by(group) === "" ? what : `${what} (${by(group)})`
+  })
+  return `${crew(about).slice(0, -1)}: ${each.join(", ")}.`
 }
 
 /** The limits in words, for an agent. */
@@ -165,23 +194,6 @@ export function remachined(said: string, machine: Machine): string {
   return block.test(said) ? said.replace(block, () => words) : `${words}\n\n${said}`
 }
 
-/** Asks for the plan a person reads, once the helpers and the limits are chosen. */
-export function planning(id: string, about: About, limits: Limits): string {
-  const at = `${root}${id}`
-  return [
-    `The person has chosen who works and when it stops. ${team(about)} ${placed(about.place)} ${stopping(limits)}`,
-    `Write the plan now. Nothing is changed or measured until they approve it. ${writing} Use no other fields than these.`,
-    `Key ${at}/document: what the person reads. Short plain sentences, no jargon, at most seven parts.
-${show(examples.document)}
-Leave out the helpers, the limits and where it runs: the screen shows them. tries lists what you try first; "by" may name the helper.`,
-    `Key ${at}/plan: the same plan as numbers.
-${show(examples.plan)}
-better is "up" or "down". unit is written straight after a number, so " ms" has a space. target, guardrails and noise are optional; noise is what luck alone moves the metric by. In a guardrail, bound is "at-most" or "at-least", and relativeTo makes value a ratio of the start. areas are the approaches you try, 2 to 6 of them. Leave the start out: it is measured after they approve.`,
-    asking(at),
-    `Then end your turn. If they ask for a change, write both records again.`,
-  ].join("\n\n")
-}
-
 /** Says yes to the plan, and how to work and write things down. */
 export function approval(
   id: string,
@@ -193,17 +205,20 @@ export function approval(
   const { helpers = [] } = about
   return [
     `The person approved the plan. Start now. ${stopping(limits)}`,
-    ...(machine === undefined ? [] : [machineText(machine)]),
+    ...(about.folder === undefined ? [] : [`## Where to work\n${about.folder}`]),
+    machine === undefined
+      ? "It runs on this computer, whatever was said before. Rent nothing."
+      : machineText(machine),
     `## How to work
 1. Measure where it starts, the way the plan says. Add it to ${at}/plan as "baseline":${show(examples.baseline)}. Never estimate or invent a number: write only what a command printed.
 2. For each run, write it as "running", make one change on top of the best run so far, measure it, then write it again as "kept" or "rejected" with the reason. Undo a rejected change. Write each step as it happens.
 3. ${
       helpers.length === 0
         ? "You try the changes yourself."
-        : `${team(about)} Start each with the nessa-agents tool create_thread, with "access":"auto"${helpers.some((each) => by(each) !== "") ? " and the agent and model named above" : ""}. Give each one area, its own working copy, its own run numbers, and the parts of this message it needs, the record shapes included. Write its agents record with "chat": the threadId. Wait for them inside this turn with subscribe, because a later turn may not be able to hand out more work.`
+        : `${team(about)} Start each with the nessa-agents tool create_thread, with "access":"auto"${helpers.some((each) => by(each) !== "") ? " and the agent, model and effort named above" : ""}. When no more may start, wait for some and start the rest then. Give each a first name of its own, such as Wren or Tamsin, one area, its own working copy, its own run numbers, and the parts of this message it needs, the record shapes included. Write its agents record with "chat": the threadId. Wait for them inside this turn with subscribe, because a later turn may not be able to hand out more work.`
     }
 4. You decide what is kept. Go on in this turn for as long as there is something to try.
-5. ${asking(at)}
+5. If something is not clear, ask as before: write the next number under ${at}/questions, and end your turn. Never guess at what only the person can know.
 6. When it is over, write ${at}/finish: ${show(examples.finish)}`,
     `## What to record
 ${writing} Times come from \`date -u +%Y-%m-%dT%H:%M:%SZ\`. Leave out a field you have no value for.
@@ -244,9 +259,24 @@ export function answering(
 }
 
 /** Asks for a change to the plan before it is approved. */
-export function changing(id: string, part: string | undefined, text: string): string {
-  return `Change the plan${part === undefined ? "" : `, in “${part}”`}: ${text}\n\nWrite ${root}${id}/document again, and ${root}${id}/plan if a number changes. Then end your turn.`
+export function changing(id: string, text: string): string {
+  return `Change the plan: ${text}\n\nChange its document with edit_artifact, write ${root}${id}/document again, and ${root}${id}/plan if a number changes. Then end your turn.`
 }
+
+/** Tells the lead of another folder, before the plan is approved. */
+export const moving = (id: string, folder: string) =>
+  `Work in ${folder} from now on. If the plan is written, change what is different there, its document too, and write ${root}${id}/document again. Then end your turn.`
+
+/**
+ * Asks once more for a plan that was not written, or not so that it can be
+ * shown. It says the shapes again: a lead from before they changed knows others.
+ */
+export const planning = (id: string, problems: readonly RecordProblem[] = []) =>
+  [
+    "The plan can't be shown yet. If something is unclear, ask, as you were told. Otherwise write all of it now, then end your turn.",
+    planShape(`${root}${id}`),
+    ...(problems.length === 0 ? [] : [repairRequest(problems)]),
+  ].join("\n\n")
 
 /** An idea of the person's, for the main agent. */
 export const suggesting = (text: string) =>
@@ -279,7 +309,7 @@ function cut(written: string, limit: number): string {
   return kept
 }
 
-/** Asks the agent to write again what the page could not show. */
+/** Asks the agent to write again what the page could not show: ten at most. */
 export function repairRequest(problems: readonly RecordProblem[]): string {
   const shown = problems.slice(0, 10)
   const rest = problems.length - shown.length

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { examples } from "./brief.ts"
 import { entries, root, type About } from "./notebook.ts"
-import { experimentOf, limitHit, type Chats } from "./view.ts"
+import { experimentOf, limitHit, signed, written, type Chats } from "./view.ts"
 
 const minute = 60_000
 const start = Date.parse("2026-01-05T09:00:00Z")
@@ -121,5 +121,18 @@ describe("the limits", () => {
     const cut = { "runs/1": { ...run(70, { money: 9 }), outcome: "stopped" } }
     expect(limited({ runs: 1 }, cut)).toBeUndefined()
     expect(limited({ money: 9 }, cut)).toBeDefined()
+  })
+})
+
+describe("a value as written", () => {
+  const metric = { id: "m", name: "M", better: "down", decimals: 1, position: "after" }
+  const as = (unit: string) => ({ ...metric, unit }) as Parameters<typeof written>[0]
+
+  it("stands apart from a unit that is a word, and not from a sign", () => {
+    expect(written(as("min"), 19.6)).toBe("19.6 min")
+    expect(signed(as("min"), -2.3)).toBe("−2.3 min")
+    expect(written(as("%"), 76.2)).toBe("76.2%")
+    expect(written(as("ms"), 1200)).toBe("1,200.0 ms")
+    expect(written(as(" kgCO2eq"), 1)).toBe("1.0 kgCO2eq")
   })
 })

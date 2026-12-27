@@ -5,14 +5,21 @@ import {
   bytesOf,
   continuing,
   examples,
+  helpersOf,
   maxMessageBytes,
+  moving,
   opening,
   planning,
   repairRequest,
 } from "./brief.ts"
 import { entries, limitsOf, reachOf, root, unanswered, type About } from "./notebook.ts"
 import type { Records } from "./records.ts"
-import { defaultSettings, maxInstructionBytes, settingsOf } from "./settings.ts"
+import {
+  defaultSettings,
+  maxInstructionBytes,
+  settingsOf,
+  startsWith,
+} from "./settings.ts"
 
 const about: About = {
   title: "Raise the pass rate",
@@ -60,13 +67,31 @@ describe("an experiment read from its records", () => {
       finish: examples.finish,
     })
     expect(entry.problems).toEqual([])
-    expect(entry.document?.tries?.[0]?.name).toBe("The instructions")
+    expect(entry.document).toEqual(examples.document)
     expect(entry.plan?.baseline?.score).toEqual({ mean: 62.5 })
     expect(entry.runs.get(1)?.saw).toEqual(examples.run.saw)
     expect(entry.agents.get("wren")?.run).toBe(1)
     expect(entry.pieces[0]?.html).toBe(examples.piece.html)
     expect(entry.finish?.text).toBe(examples.finish.text)
     expect(reachOf(entry)).toBe(2)
+  })
+
+  it("counts its helpers, and reads one from before they were counted as one", () => {
+    const of = (helpers: readonly unknown[]) =>
+      only({ about: { ...about, helpers } }).about
+    expect(helpersOf(of([{ count: 300 }, { name: "Wren", agent: "codex" }]))).toBe(301)
+    expect(helpersOf(of([]))).toBe(0)
+  })
+
+  it("takes one that was being made in steps for one whose plan is still to come", () => {
+    for (const step of ["team", "limits", "plan"])
+      expect(only({ about: { ...about, step } }).about.step).toBe("plan")
+  })
+
+  it("leaves out a plan from before it was a document, and calls it no mistake", () => {
+    const old = only({ document: { parts: [{ title: "What", text: "More pass." }] } })
+    expect([old.document, old.problems]).toEqual([undefined, []])
+    expect(only({ document: { about: "No artifact." } }).problems).toHaveLength(1)
   })
 
   it("asks a question until it is answered", () => {
@@ -169,9 +194,10 @@ describe("what the agent is told", () => {
       keep: "k".repeat(400),
       folder: "f".repeat(400),
       helpers: Array.from({ length: 8 }, () => ({
-        name: "Tamsin",
+        count: 5_000,
         agent: "claude",
         model: "m".repeat(40),
+        effort: "medium",
       })),
     }
     const limits = { goal: true, money: 1_000, minutes: 10_000, runs: 1_000 }
@@ -191,15 +217,31 @@ describe("what the agent is told", () => {
       until: 1,
     } as const
     const all = [
-      opening("e1e1e1e1", made, "i".repeat(maxInstructionBytes)),
-      planning("e1e1e1e1", made, limits),
+      opening("e1e1e1e1", { ...made, limits, place }, "i".repeat(maxInstructionBytes)),
+      planning("e1e1e1e1"),
+      planning(
+        "e1e1e1e1",
+        Array.from({ length: 40 }, () => ({
+          key: "k".repeat(40),
+          message: "測".repeat(900),
+        })),
+      ),
+      moving("e1e1e1e1", "f".repeat(400)),
       approval("e1e1e1e1", made, limits),
-      planning("e1e1e1e1", { ...made, place }, limits),
-      approval("e1e1e1e1", made, limits, machine),
+      approval("e1e1e1e1", { ...made, place }, limits, machine),
       continuing(limits, machine),
     ]
     for (const written of all)
-      expect(bytesOf(written)).toBeLessThanOrEqual(maxMessageBytes)
+      expect(bytesOf(written), written.slice(0, 40)).toBeLessThanOrEqual(maxMessageBytes)
+  })
+
+  it("says who works on it, on what, and how many of each", () => {
+    const helpers = [{ count: 3, model: "big", effort: "high" }, { count: 1 }]
+    expect(opening("x1", { ...about, helpers }, "")).toContain("You lead 4 helpers. ")
+    expect(approval("x1", { ...about, helpers }, {})).toContain(
+      "You lead 4 helpers: 3 (model big, effort high), 1.",
+    )
+    expect(opening("x1", about, "")).toContain("You work alone.")
   })
 
   it("says every limit, or that there is none", () => {
@@ -229,5 +271,10 @@ describe("the plugin's settings", () => {
     expect(settingsOf(records({ settings: kept }))).toEqual(kept)
     const agents = { key: "settings", value: kept, revision: 1, chat: "chat-1" }
     expect(settingsOf(new Map([["settings", agents]]))).toEqual(defaultSettings)
+    expect(startsWith(defaultSettings)).toEqual({
+      helpers: [{ count: 2 }],
+      limits: { goal: true, runs: 20 },
+    })
+    expect(startsWith(kept).limits).toEqual({ goal: true, runs: 5 })
   })
 })

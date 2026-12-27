@@ -62,11 +62,36 @@ const settings = z
 
 const money = value.nonnegative()
 
-/** One helper a person picked, and what runs it. */
-export const helper = z.strictObject({
-  name: text,
+/** The most helpers one experiment is given. */
+export const maxHelpers = 5_000
+
+/** The most kinds of helper, each on a model of its own. */
+export const maxKinds = 8
+
+/** Which agent and model run something; Nessa's defaults when absent. */
+const runner = {
   agent: text.exactOptional(),
+  provider: text.exactOptional(),
   model: text.exactOptional(),
+  /** What people call the model. */
+  modelName: text.exactOptional(),
+  /** How long it thinks, as its model names it. */
+  effort: text.exactOptional(),
+}
+export interface Runner {
+  readonly agent?: string
+  readonly provider?: string
+  readonly model?: string
+  readonly modelName?: string
+  readonly effort?: string
+}
+
+/** So many helpers that run on the same. */
+export const helper = z.strictObject({
+  /** One, when it has a name: experiments made before helpers were counted. */
+  count: number.int().min(1).max(maxHelpers).default(1),
+  name: text.exactOptional(),
+  ...runner,
 })
 export type Helper = z.output<typeof helper>
 
@@ -79,10 +104,6 @@ export const limits = z.strictObject({
   runs: number.int().min(1).exactOptional(),
 })
 export type Limits = z.output<typeof limits>
-
-/** Where making it stands. Gone once the plan is approved. */
-export const setupStep = z.enum(["team", "limits", "plan"])
-export type SetupStep = z.output<typeof setupStep>
 
 /** A message an agent is still to be given. It is kept before it is sent, so it is never lost. */
 const owed = z.strictObject({
@@ -109,10 +130,9 @@ export const about = z.strictObject({
   folder: text.exactOptional(),
   /** What must not get worse. */
   keep: text.exactOptional(),
-  /** What leads it; Nessa's default when absent. */
-  agent: text.exactOptional(),
-  model: text.exactOptional(),
-  helpers: z.array(helper).max(8).exactOptional(),
+  /** What leads it. */
+  ...runner,
+  helpers: z.array(helper).max(maxKinds).exactOptional(),
   limits: limits.exactOptional(),
   /** The machine to rent for it once the plan is approved. This computer when absent. */
   place: place.exactOptional(),
@@ -121,7 +141,12 @@ export const about = z.strictObject({
   runs: number.int().min(1).exactOptional(),
   /** Whether its agent has been given the experiment. */
   started: z.boolean(),
-  step: setupStep.exactOptional(),
+  /** Its plan is still to be approved. */
+  step: z
+    .enum(["plan", "team", "limits"])
+    // Those being made when the plan was not the only step.
+    .transform(() => "plan" as const)
+    .exactOptional(),
   approvedAt: instant.exactOptional(),
   /** The time worked before now, and since when it works. Paused without `since`. */
   clock: z
@@ -247,6 +272,8 @@ const question = z.object({
   text,
   why: text.exactOptional(),
   options: z.array(text).max(6).exactOptional(),
+  /** What the answer is, when it is not words. */
+  wants: z.literal("folder").exactOptional(),
   by: text.exactOptional(),
 })
 export type Question = z.output<typeof question> & {
@@ -258,13 +285,11 @@ export type Question = z.output<typeof question> & {
 /** `asked` is the revision of the question it answers: one written anew is asked anew. */
 const answer = z.strictObject({ text, at: instant, asked: count })
 
-const document = z.object({
-  parts: z.array(z.object({ title: text, text })).min(1),
-  tries: z
-    .array(z.object({ name: text, text: text.exactOptional(), by: text.exactOptional() }))
-    .exactOptional(),
-})
+/** The plan a person reads: a document among the chat's artifacts. */
+const document = z.object({ artifact: z.string().regex(/^[0-9a-f]{32}$/), about: text })
 export type Document = z.output<typeof document>
+/** A plan from before it was a document of the chat. It is shown no more, and is no mistake. */
+const older = z.object({ parts: z.array(z.unknown()) })
 
 const piece = z.object({ name: text, html: text, by: text.exactOptional() })
 export type Piece = z.output<typeof piece> & { readonly id: string }
@@ -298,6 +323,7 @@ export interface Entry {
   readonly document: Document | undefined
   readonly documentRevision: number
   readonly plan: Plan | undefined
+  readonly planRevision: number
   readonly suggested: Suggestion | undefined
   readonly runs: ReadonlyMap<number, WrittenRun>
   readonly agents: ReadonlyMap<string, WrittenAgent>
@@ -431,6 +457,7 @@ const nothing = {
   document: undefined,
   documentRevision: 0,
   plan: undefined,
+  planRevision: 0,
   suggested: undefined,
   runs: new Map(),
   agents: new Map(),
@@ -541,7 +568,8 @@ function entryOf(name: string, held: readonly HeldRecord[]): Entry | undefined {
     })),
     problems,
   )
-  const page = only("document")
+  const planned = only("document")
+  const page = older.safeParse(planned?.value).success ? undefined : planned
   const questions = byNumber("questions", question).map(
     ({ at, record, value: found }) => ({
       ...found,
@@ -568,6 +596,7 @@ function entryOf(name: string, held: readonly HeldRecord[]): Entry | undefined {
     document: read(page, document),
     documentRevision: page?.revision ?? 0,
     plan: read(only("plan"), plan),
+    planRevision: only("plan")?.revision ?? 0,
     suggested: read(only("place"), suggestion),
     runs,
     agents,

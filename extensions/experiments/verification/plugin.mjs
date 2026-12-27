@@ -1,13 +1,13 @@
 /**
  * node extensions/experiments/verification/plugin.mjs [--browser chromium|webkit]
  *
- * Node 24, after pnpm build. Drives the built plugin page in a frame sandboxed as Nessa's is: settings, a menu
- * pressed again to close it, an experiment from its
- * goal to a run it kept, with a question answered and the plan approved on the
- * way, a machine rented and given back, a record repaired, a piece drawn in its own frame, stopping, and
- * deleting it. The host here answers from memory and plays the agent, and
- * the page is given a stand-in for Nessa's client; neither is Nessa's rules. Both
- * engines run unless one is named, and a missing one fails the run.
+ * Node 24, after pnpm build. Drives the built plugin page in a frame sandboxed as Nessa's is: a goal on the
+ * empty page, the folder its lead asks for, its plan as a document, choices whose panels close when pressed
+ * again, a machine rented and given back, a run it kept, a record repaired, a piece drawn in its own frame,
+ * stopping, the settings, and deleting it from the list. Each place opens in a tab of its own, which the host
+ * here plays with a new frame. It answers from memory and plays the agent, and the page is given a stand-in
+ * for Nessa's client; neither is Nessa's rules. Both engines run unless one is named, and a missing one fails
+ * the run.
  */
 import { createServer } from "node:http"
 import { readdir, readFile } from "node:fs/promises"
@@ -25,10 +25,10 @@ const engines = named === -1 ? ["chromium", "webkit"] : [process.argv[named + 1]
 function client() {
   let asked = 0
   const waiting = new Map()
-  let hear = () => undefined
+  const heard = []
   window.addEventListener("message", ({ source, data }) => {
     if (source !== parent) return
-    if (data.method === "nessa/app-context") hear(data.params)
+    if (data.method === "nessa/app-context") for (const hear of heard) hear(data.params)
     const { resolve, reject } = waiting.get(data.id) ?? {}
     if (data.error) reject(Object.assign(new Error(), { code: data.error.message }))
     else resolve?.(data.result)
@@ -45,11 +45,13 @@ function client() {
     theme: "dark",
     refusal: (cause) => cause.code,
     onContext: (handler) => {
-      hear = handler
-      post({ method: "nessa/ready" })
+      heard.push(handler)
+      if (heard.length === 1) post({ method: "nessa/ready" })
     },
     open: (what) => ask("nessa/open", what),
+    pick: (what) => ask("nessa/pick", what),
     client: {
+      window: { openTab: (tab) => ask("nessa/tab", tab) },
       machines: {
         listComputeAccounts: () => call("compute.accounts")({}),
         listComputePrices: () => call("compute.prices")({}),
@@ -93,10 +95,11 @@ function host({ html, examples, client }) {
     const says = (part, value) => write(`${at}${part}`, value, chat)
     turns.set(chat, true)
     if (text.startsWith("You lead an experiment")) {
-      says("questions/1", examples.question)
-      says("place", examples.place)
+      says("questions/1", examples.folder)
     }
-    if (text.includes("Write the plan now")) {
+    if (text.startsWith("You asked:")) {
+      if (!text.includes("/code/app")) throw new Error("The lead was told no folder.")
+      says("place", examples.place)
       says("plan", examples.plan)
       says("document", examples.document)
     }
@@ -190,18 +193,51 @@ function host({ html, examples, client }) {
   }
   window.held = held
   window.turns = turns
-  const frame = document.createElement("iframe")
-  frame.setAttribute("sandbox", "allow-scripts")
-  frame.style.cssText = "width:100%;height:860px;border:0"
-  const say = (message) =>
-    frame.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*")
+  let frame
+  const picked = {
+    folder: { machine: "m", machineName: "This Mac", path: "/code/app" },
+    model: {
+      provider: "p",
+      modelId: "big",
+      name: "Big 5",
+      agent: "codex",
+      level: "high",
+    },
+  }
+  /** Shows the page at a place, in a new frame, as a new tab of Nessa's does. */
+  const show = (at) => {
+    frame?.remove()
+    frame = document.createElement("iframe")
+    frame.setAttribute("sandbox", "allow-scripts")
+    frame.style.cssText = "width:100%;height:860px;border:0"
+    frame.dataset.at = at ?? ""
+    frame.srcdoc =
+      '<style id="nessa-host-tokens">:root{color-scheme:dark;--background:rgb(1, 2, 3)}</style>' +
+      `<script>(${client})()</script>` +
+      html
+    document.body.append(frame)
+  }
+  window.show = show
   window.addEventListener("message", ({ source, data }) => {
     if (source !== frame.contentWindow) return
-    if (data.method === "nessa/ready")
-      say({ method: "nessa/app-context", params: { projectId: "ch_verify" } })
+    const say = (message) => source.postMessage({ jsonrpc: "2.0", ...message }, "*")
+    if (data.method === "nessa/ready") {
+      const { at } = frame.dataset
+      say({
+        method: "nessa/app-context",
+        params: { projectId: "ch_verify", ...(at === "" ? {} : { at }) },
+      })
+    }
     if (data.method === "nessa/open") {
       window.opened = data.params
       say({ id: data.id, result: {} })
+    }
+    if (data.method === "nessa/pick")
+      say({ id: data.id, result: picked[data.params.kind] })
+    if (data.method === "nessa/tab") {
+      say({ id: data.id, result: {} })
+      if (data.params.kind === "view") show(data.params.at)
+      else window.opened = data.params
     }
     if (data.method !== "nessa/call") return
     try {
@@ -210,11 +246,7 @@ function host({ html, examples, client }) {
       say({ id: data.id, error: { code: -32000, message: cause.message } })
     }
   })
-  frame.srcdoc =
-    '<style id="nessa-host-tokens">:root{color-scheme:dark;--background:rgb(1, 2, 3)}</style>' +
-    `<script>(${client})()</script>` +
-    html
-  document.body.append(frame)
+  show()
 }
 
 const server = createServer((_request, response) => {
@@ -242,7 +274,9 @@ try {
     const errors = []
     window.on("pageerror", (error) => errors.push(error.message))
     window.on("console", (message) => {
-      if (message.type() === "error") errors.push(message.text())
+      // Chromium's word on a field that takes the focus in a frame nobody pressed yet.
+      const unpressed = message.text().includes("focus-without-user-activation")
+      if (message.type() === "error" && !unpressed) errors.push(message.text())
     })
     // Before the examples' own times: nothing in an experiment predates it.
     await window.clock.install({ time: "2026-01-05T09:00:00Z" })
@@ -255,48 +289,49 @@ try {
     const app = window.frameLocator("iframe")
     const press = (label) => app.getByRole("button", { name: label, exact: true }).click()
 
-    await app.getByText("Find out what works").waitFor()
+    /** Presses what opens a panel, and presses it again to close it. */
+    const twice = async (label, panel) => {
+      for (const there of [true, false, true, false]) {
+        await app.getByRole("button", { name: label }).click()
+        const is = await app.getByRole("dialog", { name: panel }).isVisible()
+        if (is !== there) throw new Error(`${panel} is open: ${is}, not ${there}.`)
+      }
+    }
+    const goal = app.getByRole("heading", { name: "What should get better?" })
+
+    await goal.waitFor()
     const look = await app.locator("body").evaluate((body) => ({
       mode: body.dataset.nessaMode,
       background: getComputedStyle(body).backgroundColor,
     }))
     if (look.mode !== "dark" || look.background !== "rgb(1, 2, 3)")
       throw new Error(`Nessa's look is not the page's: ${JSON.stringify(look)}`)
-    await press("Settings")
-    const leads = app.getByRole("combobox", { name: "Led by" })
-    for (const open of ["true", "false", "true", "false"]) {
-      await leads.click()
-      const is = await leads.getAttribute("aria-expanded")
-      if (is !== open) throw new Error(`The menu's open state is ${is}, not ${open}.`)
-    }
-    await app.getByLabel("Told to every new experiment").fill("Never push to main.")
-    await press("Save")
-    await app.getByText("Saved").waitFor()
-    await press("Experiments")
-
-    await press("New experiment")
-    await app.locator(".big-ask").fill("Answer more questions correctly.")
-    await press("Continue")
-    await app.getByText(examples.question.text).waitFor()
-    await app.getByRole("combobox", { name: /^Answer:/ }).click()
-    await app.getByRole("option", { name: "Both" }).click()
-    await press("Answer")
-    await app.getByRole("combobox", { name: /^Answer:/ }).waitFor({ state: "detached" })
-    await app.getByRole("heading", { name: "Who works on it?" }).waitFor()
-    await press("Continue")
-    await app.getByRole("combobox", { name: "Stops when" }).click()
-    await app.getByRole("option", { name: /Time passed/ }).click()
-    await app.getByLabel("hours", { exact: true }).waitFor()
-    await app.getByRole("option", { name: /Time passed/ }).click()
-    await app.getByRole("combobox", { name: "Stops when" }).press("Escape")
-    const boat = app.getByRole("radio", { name: /Boat/, checked: true })
-    await boat.getByText("Suggested").waitFor()
-    await app.getByText("$0.30*").waitFor()
-    await press("Write the plan")
-    await app.getByText(examples.document.parts[0].text).waitFor()
+    await app
+      .getByRole("textbox", { name: "The goal" })
+      .fill("Answer more questions correctly.")
+    await app.getByRole("button", { name: /^Led by/ }).click()
+    await app.getByRole("button", { name: "Led by: Big 5" }).waitFor()
+    await press("Start")
+    await app
+      .getByRole("region", { name: examples.folder.text })
+      .getByRole("button", { name: "Choose a folder" })
+      .click()
+    await app.getByRole("button", { name: /^Plan: / }).click()
+    await window.waitForFunction(
+      (artifact) => globalThis.opened?.artifactId === artifact,
+      examples.document.artifact,
+    )
+    await app.getByRole("button", { name: "Folder: /code/app" }).waitFor()
+    await twice(/^Helpers: /, "Helpers")
+    await twice(/^When it stops: /, "When it stops")
+    await app.getByRole("button", { name: /: On this computer$/ }).click()
+    await app
+      .getByRole("radio", { name: /computer in the cloud|rented computer|Boat/ })
+      .click()
+    await app.getByRole("button", { name: /: On a rented computer$/ }).click()
     if (await window.evaluate(() => globalThis.machines.size))
       throw new Error("A machine was rented before the plan was approved.")
-    await press("Approve and start")
+    await press("Rent and start")
 
     await app.getByText(examples.note.text).waitFor()
     const piece = app.frameLocator("iframe").last()
@@ -325,9 +360,24 @@ try {
       throw new Error("An agent still works after the stop.")
     if (await window.evaluate(() => globalThis.machines.size))
       throw new Error("Its machine still runs after the stop.")
-    await press("Delete experiment")
+    if (await app.getByRole("button", { name: /Delete/ }).count())
+      throw new Error("An experiment's page has a delete button.")
+
+    await window.evaluate(() => globalThis.show("settings"))
+    await app.getByLabel("Told to every new experiment").fill("Never push to main.")
+    await window.clock.runFor(600)
+    await app.getByText("Saved").waitFor()
+    await window.evaluate(() => globalThis.show())
+    const order = app.getByRole("combobox", { name: "Order" })
+    for (const open of ["true", "false", "true", "false"]) {
+      await order.click()
+      const is = await order.getAttribute("aria-expanded")
+      if (is !== open) throw new Error(`The menu's open state is ${is}, not ${open}.`)
+    }
+    await app.getByRole("button", { name: /^More: / }).click()
+    await app.getByRole("menuitem", { name: "Delete" }).click()
     await press("Delete")
-    await app.getByText("Find out what works").waitFor()
+    await goal.waitFor()
     const left = await window.evaluate(() => [...globalThis.held.keys()])
     if (left.join() !== "settings") throw new Error(`Left behind: ${left.join()}`)
     if (errors.length > 0) throw new Error(errors.join("\n"))

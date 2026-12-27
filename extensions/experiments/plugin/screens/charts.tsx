@@ -3,11 +3,12 @@
  * mark can be read with the pointer or the arrow keys, and opens its run.
  */
 import {
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
-  type PointerEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react"
 
@@ -21,6 +22,7 @@ import {
   type Run,
 } from "../view.ts"
 import { verdictWords } from "./parts.tsx"
+import { Tall } from "./tall.ts"
 
 export function useWidth(): readonly [React.RefObject<HTMLDivElement | null>, number] {
   const ref = useRef<HTMLDivElement>(null)
@@ -87,7 +89,7 @@ function Plot<Item>({
 }) {
   const [at, setAt] = useState<number | undefined>()
   const item = at === undefined ? undefined : items[at]
-  const nearest = (event: PointerEvent<SVGSVGElement>) => {
+  const nearest = (event: MouseEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect()
     const x = event.clientX - box.left
     const y = event.clientY - box.top
@@ -127,10 +129,15 @@ function Plot<Item>({
         tabIndex={0}
         onPointerMove={(event) => setAt(nearest(event))}
         onPointerLeave={() => setAt(undefined)}
+        onFocus={() => {
+          if (items.length > 0) setAt((now) => now ?? items.length - 1)
+        }}
         onBlur={() => setAt(undefined)}
         onKeyDown={onKeyDown}
-        onClick={() => {
-          if (item !== undefined) onOpen?.(item)
+        onClick={(event) => {
+          // A tap also moves the focus here, which points at the newest one first.
+          const found = items[nearest(event) ?? -1]
+          if (found !== undefined) onOpen?.(found)
         }}
       >
         {children}
@@ -143,14 +150,7 @@ function Plot<Item>({
                 d={`M${spot[0]} 14V${height - 30}`}
               />
             ) : null}
-            <circle
-              cx={spot[0]}
-              cy={spot[1]}
-              r="10"
-              fill="none"
-              stroke="var(--fg)"
-              strokeWidth="1.5"
-            />
+            <circle cx={spot[0]} cy={spot[1]} r="11" fill="var(--fg)" opacity="0.16" />
           </>
         )}
       </svg>
@@ -336,7 +336,7 @@ function bestAfter(experiment: Experiment): readonly (readonly [number, number])
 /** Every run, and the best so far. */
 function Climb({ experiment, width, onOpen }: ChartProps) {
   const { runs, noise, metric, start, score, target, live } = experiment
-  const height = width < 520 ? 230 : 290
+  const height = useContext(Tall) ?? (width < 520 ? 230 : 290)
   const margin = { left: 46, right: width < 520 ? 14 : 70, top: 18, bottom: 30 }
   const last = Math.max(1, ...runs.map((run) => run.n))
   const small = runs.length > 60
@@ -437,7 +437,7 @@ function Trade({ experiment, width, onOpen }: ChartProps) {
   )
   if (guard === undefined || metric === undefined || start === undefined) return null
   const of = (run: Run) => measured(run, guard) ?? 0
-  const height = width < 520 ? 250 : 310
+  const height = useContext(Tall) ?? (width < 520 ? 250 : 310)
   const margin = { left: 46, right: 20, top: 18, bottom: 42 }
   const down = [
     start,
@@ -508,7 +508,7 @@ function Trade({ experiment, width, onOpen }: ChartProps) {
             textAnchor={flip ? "end" : "start"}
             style={{ fill: "var(--warn)" }}
           >
-            Limit {guard.format(bound)}
+            {guard.atMost ? "At most" : "At least"} {guard.format(bound)}
           </text>
         </>
       )}
@@ -539,14 +539,18 @@ function Trade({ experiment, width, onOpen }: ChartProps) {
 
 /** Best first, with how far luck alone moves each. */
 function Rank({ experiment, width, onOpen }: ChartProps) {
+  const tall = useContext(Tall)
   const { settled, metric, up, noise, best } = experiment
   if (metric === undefined) return null
   const list = [...settled]
     .sort((one, other) => (up ? -1 : 1) * ((one.score ?? 0) - (other.score ?? 0)))
-    .slice(0, 12)
-  const narrow = width < 560
+    .slice(
+      0,
+      tall === undefined ? 12 : Math.max(5, Math.min(30, Math.floor((tall - 30) / 34))),
+    )
+  const narrow = width < (tall === undefined ? 560 : 430)
   const row = narrow ? 46 : 34
-  const left = narrow ? 10 : Math.min(250, width * 0.32)
+  const left = narrow ? 10 : Math.min(250, width * (tall === undefined ? 0.32 : 0.42))
   const right = narrow ? 70 : 90
   const height = list.length * row + 30
   const reach = (run: Run) => Math.max(noise, run.interval ?? 0)
@@ -780,7 +784,7 @@ export function Curves({
   if (drawn.length === 0) return null
   const back = faint.filter((run) => (run.written.curve?.length ?? 0) > 1)
   const every = [...drawn, ...back].flatMap((run) => run.written.curve ?? [])
-  const height = width < 520 ? 230 : 290
+  const height = useContext(Tall) ?? (width < 520 ? 230 : 290)
   const margin = {
     left: 52,
     right: width < 520 || drawn.length < 2 ? 14 : 74,
@@ -1061,15 +1065,15 @@ export function LaneMap({
   const { approaches, kept } = experiment
   const runs = experiment.runs.filter((run) => run.approach !== undefined)
   const narrow = width < 560
-  const left = narrow ? 14 : 176
-  const lane = narrow ? 62 : 48
+  const left = narrow ? 0 : 176
+  const tall = useContext(Tall)
+  const lane = tall !== undefined ? Math.min(110, tall / approaches.length) : 30
   const height = approaches.length * lane
   const last = Math.max(1, ...runs.map((run) => run.n))
   const x = (run: Run) =>
     left + 16 + ((run.n - 1) / Math.max(1, last - 1)) * (width - left - 40)
   const y = (run: Run) =>
-    (approaches.findIndex((each) => each.id === run.approach?.id) + 0.5) * lane +
-    (narrow ? 13 : 0)
+    (approaches.findIndex((each) => each.id === run.approach?.id) + 0.5) * lane
   const small = runs.length > 60
   const joined = kept.filter((run) => run.approach !== undefined)
   const path = joined
@@ -1082,6 +1086,17 @@ export function LaneMap({
     .join("")
   return (
     <div ref={ref}>
+      {/* Beside the lanes there is no room for their names. */}
+      {narrow && width > 0 ? (
+        <p className="key lanes">
+          {approaches.map((each) => (
+            <span key={each.id}>
+              <i className="dot" style={{ background: `var(--c${each.hue})` }} />
+              {each.name}
+            </span>
+          ))}
+        </p>
+      ) : null}
       {width === 0 ? null : (
         <Plot
           label="Every run by approach"
@@ -1104,12 +1119,14 @@ export function LaneMap({
                   opacity=".035"
                 />
               ) : null}
-              <circle
-                cx="16"
-                cy={index * lane + (narrow ? 14 : lane / 2)}
-                r="4"
-                fill={`var(--c${each.hue})`}
-              />
+              {narrow ? null : (
+                <circle
+                  cx="16"
+                  cy={(index + 0.5) * lane}
+                  r="4"
+                  fill={`var(--c${each.hue})`}
+                />
+              )}
             </g>
           ))}
           <path
@@ -1120,11 +1137,11 @@ export function LaneMap({
             strokeWidth="1.75"
           />
           {/* Over the line, with room around them. */}
-          {approaches.map((each, index) => (
+          {(narrow ? [] : approaches).map((each, index) => (
             <text
               key={each.id}
               x="28"
-              y={index * lane + (narrow ? 18 : lane / 2 + 4.5)}
+              y={(index + 0.5) * lane + 4.5}
               style={{
                 fill: "var(--fg)",
                 stroke: "var(--soft)",
@@ -1133,9 +1150,7 @@ export function LaneMap({
                 paintOrder: "stroke",
               }}
             >
-              {!narrow && each.name.length > 22
-                ? `${each.name.slice(0, 21)}…`
-                : each.name}
+              {each.name.length > 22 ? `${each.name.slice(0, 21)}…` : each.name}
             </text>
           ))}
           {runs.map((run) => {
@@ -1270,7 +1285,7 @@ export function GuardMeter({
       </div>
       {bound === undefined ? null : (
         <p className="sub small r">
-          Limit {guard.atMost ? "at most" : "at least"} {guard.format(bound)}
+          {guard.atMost ? "At most" : "At least"} {guard.format(bound)}
         </p>
       )}
     </div>

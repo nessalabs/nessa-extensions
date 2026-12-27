@@ -12,16 +12,17 @@ import {
   useSyncExternalStore,
 } from "react"
 
-import { entries } from "./notebook.ts"
+import { entries, type Entry } from "./notebook.ts"
 import { ExperimentScreen } from "./screens/experiment.tsx"
 import { ListScreen } from "./screens/list.tsx"
+import { NewScreen } from "./screens/new.tsx"
 import { Back } from "./screens/parts.tsx"
 import type { Inside, Place } from "./screens/place.ts"
 import { SettingsScreen } from "./screens/settings.tsx"
-import { NewScreen, SetupScreen } from "./screens/setup.tsx"
-import { settingsKey, settingsOf, type Layout } from "./settings.ts"
+import { SetupScreen } from "./screens/setup.tsx"
+import { settingsOf, type Layout } from "./settings.ts"
 import { firstShelf } from "./shelf.ts"
-import type { Store } from "./store.ts"
+import { titleOf, type NewExperiment, type Store } from "./store.ts"
 import { experimentOf } from "./view.ts"
 import "./look.css"
 
@@ -57,12 +58,27 @@ function useNow(clock: Clock, onScreen: boolean): number {
   return now
 }
 
+/** The one place that is not an experiment and has a tab of its own. */
+const settingsTab = "settings"
+
+/** What a tab shows, by what it was opened at: the list, when at nothing. */
+function placeAt(at: string | undefined): Place {
+  if (at === undefined) return { at: "list" }
+  if (at === settingsTab) return { at: "settings" }
+  return { at: "experiment", id: at, inside: { at: "overview" } }
+}
+
 export function PluginApp({
   store,
   clock,
+  newId,
+  at,
 }: {
   readonly store: Store
   readonly clock: Clock
+  readonly newId: () => string
+  /** The place this page was opened at in a tab of its own. */
+  readonly at?: string | undefined
 }) {
   const { records, chats, trouble, stuck } = useSyncExternalStore(
     store.subscribe,
@@ -71,14 +87,15 @@ export function PluginApp({
   const onScreen = useOnScreen()
   useEffect(() => (onScreen ? store.watch() : undefined), [onScreen, store])
   const now = useNow(clock, onScreen)
-  const [trail, setTrail] = useState<readonly Place[]>([{ at: "list" }])
-  const place: Place = trail.at(-1) ?? { at: "list" }
+  const [trail, setTrail] = useState<readonly Place[]>([placeAt(at)])
+  const place: Place = trail.at(-1) ?? placeAt(at)
   /** Why a new experiment's agent was not told, by the experiment. */
   const [untold, setUntold] = useState<ReadonlyMap<string, string>>(new Map())
+  /** The experiments whose agents are being told of them. */
+  const [making, setMaking] = useState<ReadonlySet<string>>(new Set())
   const [shelf, setShelf] = useState(firstShelf)
   /** The layout picked here, shown at once and kept with the settings. */
   const [picked, setPicked] = useState<Layout | undefined>()
-  const keeping = useRef(Promise.resolve())
   const experiments = useMemo(
     () =>
       records === undefined
@@ -98,23 +115,28 @@ export function PluginApp({
   const [seen, setSeen] = useState<string | undefined>()
   if (open !== undefined && seen !== open.entry.id) setSeen(open.entry.id)
 
+  const showing = useRef(place)
+  useEffect(() => {
+    showing.current = place
+  })
   const to = (next: Place) => setTrail((held) => [...held.slice(-30), next])
-  const toList = () => setTrail([{ at: "list" }])
+  /** Back to the list, only where a place could not have a tab of its own. */
+  const toList = at === undefined ? () => setTrail([{ at: "list" }]) : undefined
+  /** Opens a place in its own tab, or here where Nessa has no tabs for it. */
+  const show = async (where: string, title: string) => {
+    if (!(await store.openTab(where, title))) setTrail([{ at: "list" }, placeAt(where)])
+  }
+  /** An experiment as it is kept now, for what is done after waiting. */
+  const latest = (entry: Entry) => {
+    const held = store.shown().records
+    const all = held === undefined ? [] : entries(held)
+    return all.find((each) => each.id === entry.id) ?? entry
+  }
   const back = () => setTrail((held) => (held.length > 1 ? held.slice(0, -1) : held))
   const pick = (layout: Layout) => {
     setPicked(layout)
-    // One after the other, each over what is there then. One that can't be
-    // kept is still shown here; only the next visit starts from the old one.
-    keeping.current = keeping.current
-      .then(async () => {
-        const held = store.shown().records
-        if (held === undefined) return
-        await store.save(
-          { ...settingsOf(held), layout },
-          held.get(settingsKey)?.revision ?? 0,
-        )
-      })
-      .catch(() => undefined)
+    // One that can't be kept is still shown here; only the next visit starts from the old one.
+    void store.prefer({ layout }).catch(() => undefined)
   }
   const spot = JSON.stringify(place)
   useLayoutEffect(() => {
@@ -128,49 +150,58 @@ export function PluginApp({
       </p>
     )
 
+  const asking = {
+    settings,
+    onModel: store.pickModel,
+    onFolder: store.pickFolder,
+    onRentals: store.rentals,
+  }
+  const create = async (made: NewExperiment, id: string) => {
+    const from = place
+    setMaking((held) => new Set(held).add(id))
+    const created = await store
+      .create(made, settings, id)
+      .finally(() =>
+        setMaking((held) => new Set([...held].filter((each) => each !== id))),
+      )
+    if (created.trouble !== undefined)
+      setUntold((held) => new Map(held).set(created.id, created.trouble ?? ""))
+    // Whoever went elsewhere meanwhile stays there.
+    if (showing.current !== from) return
+    // Only this page knows why it failed: a tab of its own would not say it.
+    if (created.trouble === undefined) await show(id, titleOf(made.goal))
+    else setTrail([...(at === undefined ? [{ at: "list" } as const] : []), placeAt(id)])
+  }
   const page = (() => {
     switch (place.at) {
-      case "new":
-        return (
-          <NewScreen
-            settings={settings}
-            onBack={toList}
-            onCreate={async (made) => {
-              const created = await store.create(made, settings)
-              if (created.trouble !== undefined)
-                setUntold((held) => new Map(held).set(created.id, created.trouble ?? ""))
-              // Whoever went back meanwhile stays where they went.
-              setTrail((held) =>
-                held.at(-1) === place
-                  ? [
-                      { at: "list" },
-                      { at: "experiment", id: created.id, inside: { at: "overview" } },
-                    ]
-                  : held,
-              )
-            }}
-          />
-        )
       case "settings":
         return (
           <SettingsScreen
             settings={settings}
-            revision={records?.get(settingsKey)?.revision ?? 0}
-            onSave={store.save}
+            after={clock.after}
+            onModel={store.pickModel}
+            onChange={store.prefer}
             onBack={toList}
           />
         )
       case "experiment": {
-        if (open === undefined)
+        if (open === undefined && place.id === seen)
           return (
             <section className="view">
-              <Back to="Experiments" onBack={toList} />
+              {toList === undefined ? null : <Back to="Experiments" onBack={toList} />}
               <p className="sub" role="status">
-                {place.id === seen
-                  ? "This experiment was deleted."
-                  : "Loading the experiment…"}
+                This experiment was deleted.
               </p>
             </section>
+          )
+        if (open === undefined)
+          return (
+            <NewScreen
+              key={place.id}
+              {...asking}
+              onBack={toList}
+              onCreate={(made) => create(made, place.id)}
+            />
           )
         const { entry } = open
         if (
@@ -182,23 +213,23 @@ export function PluginApp({
             <SetupScreen
               key={entry.id}
               experiment={open}
-              settings={settings}
               trouble={untold.get(entry.id)}
+              starting={making.has(entry.id)}
+              after={clock.after}
               on={{
                 back: toList,
                 start: () => store.start(entry, settings),
-                choose: (helpers) => store.choose(entry, helpers),
+                choose: (choices) => store.choose(entry, choices),
+                moveTo: (folder) => store.moveTo(latest(entry), folder),
+                model: store.pickModel,
+                folder: store.pickFolder,
                 rentals: store.rentals,
-                plan: (limits, place) => store.plan(entry, limits, place),
-                step: (step) => store.back(entry, step),
-                answer: (answers) => store.answer(entry, answers),
-                changePlan: (part, text) => store.changePlan(entry, part, text),
-                approve: () => store.approve(entry),
+                plan: () => store.plan(entry),
+                answer: (answers) => store.answer(latest(entry), answers),
+                changePlan: (text) => store.changePlan(entry, text),
+                openPlan: () => store.openPlan(entry),
+                approve: (shown) => store.approve(latest(entry), shown),
                 openChat: () => store.openChat(entry.about.chat),
-                remove: async () => {
-                  await store.remove(entry)
-                  toList()
-                },
               }}
             />
           )
@@ -216,6 +247,15 @@ export function PluginApp({
         )
       }
       case "list":
+        if (experiments.length === 0)
+          return (
+            <NewScreen
+              {...asking}
+              first
+              onSettings={() => void show(settingsTab, "Settings")}
+              onCreate={(made) => create(made, newId())}
+            />
+          )
         return (
           <ListScreen
             experiments={experiments}
@@ -224,9 +264,15 @@ export function PluginApp({
             layout={picked ?? settings.layout ?? "grid"}
             onState={setShelf}
             onLayout={pick}
-            onOpen={(id) => to({ at: "experiment", id, inside: { at: "overview" } })}
-            onNew={() => to({ at: "new" })}
-            onSettings={() => to({ at: "settings" })}
+            onOpen={(id) =>
+              void show(
+                id,
+                experiments.find((each) => each.entry.id === id)?.entry.about.title ?? "",
+              )
+            }
+            onNew={() => void show(newId(), "New experiment")}
+            onSettings={() => void show(settingsTab, "Settings")}
+            onRemove={(entry) => store.remove(latest(entry))}
           />
         )
     }

@@ -8,7 +8,7 @@
  * | --- | --- |
  * | A read fails | What is held stays shown, with why; the next read is tried later, up to 30 s |
  * | A write lands | It is shown, and a read starts at once |
- * | Settings were saved elsewhere since they were opened | The save is refused, and the other one stays |
+ * | Settings were saved elsewhere since they were opened | What changed here is kept over them, and the rest stays |
  * | The page is hidden | Reads stop; showing it reads at once |
  * | Creating stops part way | `about` is there and not started; starting again names the same chat and the same message, so nothing is made twice. Making the chat is asked anew each time: Nessa keeps a refused ask, and would answer it the same way |
  * | A delete stops part way | `about` goes last, so the experiment is still listed and can be deleted again |
@@ -38,6 +38,7 @@ import {
   approval,
   bytesOf,
   changing,
+  moving,
   continuing,
   maxMessageBytes,
   nudging,
@@ -72,13 +73,14 @@ import {
   orphans,
   reachOf,
   root,
+  unanswered,
   type About,
   type Entry,
   type Helper,
   type Limits,
   type Owed,
   type Question,
-  type SetupStep,
+  type Runner,
 } from "./notebook.ts"
 import {
   emptyMirror,
@@ -88,7 +90,7 @@ import {
   type Mirror,
   type Records,
 } from "./records.ts"
-import { settingsKey, type Settings } from "./settings.ts"
+import { settingsKey, settingsOf, type Settings } from "./settings.ts"
 import {
   chatsOf,
   experimentOf,
@@ -123,8 +125,26 @@ export interface NewExperiment {
   readonly folder?: string
   /** What must not get worse. */
   readonly keep?: string
-  readonly agent?: string
-  readonly model?: string
+  readonly lead: Runner
+  readonly helpers: readonly Helper[]
+  readonly limits: Limits
+  readonly place?: Place
+}
+
+/** What of an experiment can change until its plan is approved. */
+export type Choices = Partial<Pick<NewExperiment, "folder" | "helpers" | "limits">> & {
+  /** Null for this computer. */
+  readonly place?: Place | null
+}
+
+/** The choices a plan is approved with, and the plan itself, as the person saw them. */
+export interface Agreed {
+  readonly helpers: readonly Helper[]
+  readonly limits: Limits
+  readonly place: Place | undefined
+  readonly folder: string | undefined
+  /** At which revisions its two records were read: the document, and its numbers. */
+  readonly plan: { readonly document: number; readonly numbers: number }
 }
 
 export interface Created {
@@ -136,6 +156,8 @@ export interface Created {
 export interface Answer {
   readonly question: Question
   readonly text: string
+  /** The folder it names, when that is what was asked. */
+  readonly folder?: string
 }
 
 /** What a person asked for could not be done, in words for them. */
@@ -161,21 +183,30 @@ export interface Store {
   subscribe(listener: () => void): () => void
   watch(): () => void
   /** Makes an experiment and gives its goal to the agent that leads it. */
-  create(made: NewExperiment, settings: Settings): Promise<Created>
+  create(made: NewExperiment, settings: Settings, id?: string): Promise<Created>
   start(entry: Entry, settings: Settings): Promise<void>
-  /** Keeps who works on it, and goes on to the limits. */
-  choose(entry: Entry, helpers: readonly Helper[]): Promise<void>
-  /** Goes back to a step of making it. */
-  back(entry: Entry, step: SetupStep): Promise<void>
+  /** Has the person pick a folder of this computer; nothing when they closed the window. */
+  pickFolder(asks: string): Promise<string | undefined>
+  /** Has the person pick a model in Nessa's own list, from the one that is held. */
+  pickModel(held: Runner): Promise<Runner | undefined>
+  /** Opens a place of this page in a tab of its own; whether Nessa could. */
+  openTab(at: string, title: string): Promise<boolean>
+  /** Tells the lead to work in another folder. */
+  moveTo(entry: Entry, folder: string): Promise<void>
+  /** Keeps what the person chose for it before they approve its plan. */
+  choose(entry: Entry, choices: Choices): Promise<void>
   /** What can be rented, and for how much. */
   rentals(): Promise<Rentals>
-  /** Keeps where it runs and the limits, and asks for the plan. */
-  plan(entry: Entry, limits: Limits, place?: Place): Promise<void>
+  /** Asks once more for a plan that was not written. */
+  plan(entry: Entry): Promise<void>
   /** Gives the machine back before its time. */
   giveBack(entry: Entry): Promise<void>
   answer(entry: Entry, answers: readonly Answer[]): Promise<void>
-  changePlan(entry: Entry, part: string | undefined, text: string): Promise<void>
-  approve(entry: Entry): Promise<void>
+  changePlan(entry: Entry, text: string): Promise<void>
+  /** Shows the plan, a document of its chat, in a tab of its own. */
+  openPlan(entry: Entry): Promise<void>
+  /** Approves its plan, unless its choices are others than the person saw. */
+  approve(entry: Entry, agreed: Agreed): Promise<void>
   /** Tells one of its agents something, in its own chat. */
   tell(entry: Entry, chat: string, text: string): Promise<void>
   suggest(entry: Entry, text: string): Promise<void>
@@ -186,13 +217,12 @@ export interface Store {
   pause(entry: Entry): Promise<void>
   /** Stops its agents, and says it is over. */
   end(entry: Entry, why: string): Promise<void>
-  /** Goes on after a pause, an end, or when its agents came to rest. */
   /** Goes on. When that takes a new machine, only `renting` one was said yes to. */
   resume(entry: Entry, renting: boolean): Promise<void>
   openChat(chat: string): Promise<void>
   remove(entry: Entry): Promise<void>
-  /** Saves over the settings at `revision`, 0 for none; answers the new revision. */
-  save(settings: Settings, revision: number): Promise<number>
+  /** Keeps what changed in the settings, over whatever else was changed meanwhile. */
+  prefer(change: Partial<Settings>): Promise<void>
 }
 
 const machineGroup = z.object({
@@ -226,6 +256,9 @@ const over = new Set([
   "execution_not_active",
 ])
 
+/** What a send answers that may have arrived the time before. */
+const unclear = new Set(["submission_unresolved", "request_reused"])
+
 /** What asking for a chat answers when it was deleted, or never made. */
 const gone = new Set(["not_found", "session_not_found", "session_deleted"])
 
@@ -255,6 +288,9 @@ const neverStarted = new Set([
   "vault_locked",
 ])
 
+const revisionOf = (record: unknown) =>
+  z.object({ revision: z.number() }).safeParse(record).data?.revision
+
 /** How long a chat takes at most to be known here as another experiment's. */
 const claimedWithin = 5_000
 
@@ -263,6 +299,22 @@ export function titleOf(goal: string): string {
   const [first = ""] = goal.trim().split(/[.!?](?=\s|$)|\n/)
   const title = first.trim() || goal.trim()
   return title.length > 70 ? `${title.slice(0, 67).trim()}…` : title
+}
+
+/** The longest line Nessa shows over its folders. */
+const longestAsk = 200
+
+const cutTo = (text: string, most: number) =>
+  text.length > most ? `${text.slice(0, most - 1).trim()}…` : text
+
+/** Whether two values say the same, in whatever order they name it. O(size). */
+function alike(one: unknown, other: unknown): boolean {
+  if (typeof one !== "object" || typeof other !== "object" || !one || !other)
+    return one === other
+  const [a, b] = [new Map(Object.entries(one)), new Map(Object.entries(other))]
+  return [...new Set([...a.keys(), ...b.keys()])].every((key) =>
+    alike(a.get(key), b.get(key)),
+  )
 }
 
 const tooLong = "This is too long to send. Say it in fewer words."
@@ -283,6 +335,8 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
   }
   let wait = soon
   let watching = 0
+  /** The settings are kept one change after the other. */
+  let preferring: Promise<unknown> = Promise.resolve()
   let reading = false
   let again = false
   let swept: Records | undefined
@@ -295,7 +349,8 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
   const told = new Map<string, number>()
   /** When each experiment's owed message was last tried. */
   const tried = new Map<string, number>()
-  const busy = new Set<string>()
+  /** What is under way on an experiment, by its id, settled when that is over. */
+  const busy = new Map<string, Promise<void>>()
   const listeners = new Set<() => void>()
 
   const show = (change: Partial<Shown>) => {
@@ -425,16 +480,37 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
 
   /** Runs one thing at a time on an experiment, so the page never acts on what it is changing. */
   const alone = async <Value>(
-    entry: Entry,
+    { id }: Pick<Entry, "id">,
     act: () => Promise<Value>,
   ): Promise<Value> => {
-    if (busy.has(entry.id)) throw new Failed("One moment, then try again.")
-    busy.add(entry.id)
+    if (busy.has(id)) throw new Failed("One moment, then try again.")
+    let over = () => {}
+    busy.set(id, new Promise((resolve) => (over = resolve)))
     try {
       return await act()
     } finally {
-      busy.delete(entry.id)
+      busy.delete(id)
+      over()
     }
+  }
+
+  /** Does `act` once nothing else is under way, on the experiment as it is kept then. */
+  const inTurn = async (entry: Entry, act: (now: Entry) => Promise<void>) => {
+    while (busy.has(entry.id)) await busy.get(entry.id)
+    const all = entries(mirror.shown ?? new Map())
+    const now = all.find((each) => each.id === entry.id) ?? entry
+    await alone(now, () => act(now))
+  }
+
+  /**
+   * Refuses what only holds before the plan is approved. The form it was asked
+   * in can be gone by now, so the experiment says it too.
+   */
+  const unapproved = ({ id, about }: Entry, so: string) => {
+    if (about.step !== undefined) return
+    const why = `Its plan was approved already, so ${so}`
+    stick(id, why)
+    throw new Failed(why)
   }
 
   /** `about` as it is kept, and the revision it is kept at. */
@@ -459,7 +535,8 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
 
   /**
    * Sends under `ids`. Nessa never sends again under the ids of a send that
-   * failed, and can't say whether it arrived: the chat can. When it did not,
+   * failed, nor other words under the ids of one, and can't say whether it
+   * arrived: the chat can. When it did not,
    * the message gets new ids, which `renew` keeps before they are used.
    */
   const sendOnce = async (
@@ -471,7 +548,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     try {
       await send(chat, text, ids.send, ids.execution)
     } catch (cause) {
-      if (!refusedWith(cause, new Set(["submission_unresolved"]))) throw cause
+      if (!refusedWith(cause, unclear)) throw cause
       if (hasTurn(await inWords(sessions.get({ sessionId: chat })), ids.execution)) return
       const fresh = { send: timing.newId(), execution: timing.newId() }
       await renew(fresh)
@@ -597,22 +674,23 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
     if (read.record === undefined) throw new Failed("This experiment was deleted.")
     let made = about
     let at = revision
-    try {
-      await sendOnce(about.chat, text, about.requests, async (requests) => {
-        made = { ...about, requests }
-        at = await write(`${root}${id}/about`, made, at)
-      })
-    } catch (cause) {
-      // The same ids with other words: the first message did arrive, and only
-      // its answer was lost before the settings changed.
-      if (!(cause instanceof Failed && cause.code === "request_reused")) throw cause
-    }
-    try {
-      await write(`${root}${id}/about`, { ...made, started: true }, at)
-    } catch (cause) {
-      // Deleted, or started from another window, since it was read.
-      if (!(cause instanceof Failed && cause.code === "revision_moved")) throw cause
-    }
+    await sendOnce(about.chat, text, about.requests, async (requests) => {
+      made = { ...about, requests }
+      at = await write(`${root}${id}/about`, made, at)
+    })
+    for (;;)
+      try {
+        await write(`${root}${id}/about`, { ...made, started: true }, at)
+        return
+      } catch (cause) {
+        if (!refusedWith(cause, changed)) throw cause
+        // Deleted, started or changed from another window since it was read.
+        const { record } = await inWords(records.get({ key: `${root}${id}/about` }))
+        const now = aboutRead(record)
+        if (now === undefined || now.started) return
+        made = now
+        at = revisionOf(record) ?? at
+      }
   }
 
   /** Reads which chats are at work, while an experiment is under way. */
@@ -778,6 +856,38 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       setMachine(machine.group, stateOf(group))
       return { ...rented, about: { ...about, machine } }
     })
+  }
+
+  /** The records as Nessa has them now, also what this page has not read yet. */
+  const latestRecords = async (): Promise<Records> => {
+    let now = mirror
+    for (;;) {
+      const page = recordPage(
+        await inWords(
+          records.list(now.cursor === undefined ? {} : { after: now.cursor }),
+        ),
+      )
+      if (page === undefined) throw new Failed()
+      now = received(now, page)
+      if (!page.more) return now.shown ?? new Map()
+    }
+  }
+
+  /**
+   * Refuses when the plan is no longer the one that was seen. What the page holds
+   * can be older than what the lead does and wrote. Who is at work is asked first:
+   * a turn that ended before that left its records.
+   */
+  const stillAgreed = async ({ id, about }: Entry, seen: Agreed["plan"]) => {
+    const answer = await inWords(sessions.list())
+    if (chatsListed(answer, shown.chats)?.get(about.chat)?.running === true)
+      throw new Failed("The lead is changing the plan. Look at it, then start it.")
+    const now = entries(await latestRecords()).find((each) => each.id === id)
+    if (now === undefined) throw new Failed("This experiment was deleted.")
+    if (unanswered(now).length > 0)
+      throw new Failed("The lead asked something just now. Answer it first.")
+    if (now.documentRevision !== seen.document || now.planRevision !== seen.numbers)
+      throw new Failed("The plan was changed just now. Look at it, then start it.")
   }
 
   /** Whether agents were set to work on this machine, as far as can be read. */
@@ -970,7 +1080,7 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
   const stopMachinesOf = async (entry: Entry) => {
     const { record } = await inWords(records.get({ key: `${root}${entry.id}/about` }))
     const about = aboutRead(record)
-    const revision = z.object({ revision: z.number() }).safeParse(record).data?.revision
+    const revision = revisionOf(record)
     const machine = machineOf(entry.id, record) ?? entry.about.machine
     if (!entry.broken && about !== undefined && revision !== undefined)
       await drop({ id: entry.id, about, revision })
@@ -1131,37 +1241,44 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
         cancel = undefined
       }
     },
-    create: async (made, settings) => {
-      const id = timing.newId().slice(0, 8)
-      const { goal, ...rest } = made
+    create: async (made, settings, id = timing.newId().slice(0, 8)) => {
+      const { goal, lead, helpers, ...rest } = made
       const about: About = {
         ...rest,
+        ...lead,
+        helpers: [...helpers],
         title: titleOf(goal),
         goal,
         createdAt: timing.now(),
         chat: timing.newId(),
         requests: { send: timing.newId(), execution: timing.newId() },
         started: false,
-        step: "team",
+        step: "plan",
       }
       if (bytesOf(opening(id, about, settings.instructions)) > maxMessageBytes)
         throw new Failed(tooLong)
       const revision = await write(`${root}${id}/about`, about, 0)
       try {
-        await start(id, about, revision, settings)
+        await alone({ id }, () => start(id, about, revision, settings))
       } catch (cause) {
         return { id, trouble: failureText(cause) }
       }
       return { id, trouble: undefined }
     },
     start: (entry, settings) =>
-      start(entry.id, entry.about, entry.aboutRevision, settings),
-    choose: async (entry, helpers) => {
-      await keepAbout(entry, { ...entry.about, helpers: [...helpers], step: "limits" })
-    },
-    back: async (entry, step) => {
-      await keepAbout(entry, { ...entry.about, step })
-    },
+      alone(entry, () => start(entry.id, entry.about, entry.aboutRevision, settings)),
+    choose: (entry, { place, helpers, ...choices }) =>
+      inTurn(entry, async (now) => {
+        const { place: held, ...about } = now.about
+        unapproved(now, "your last change was not kept.")
+        const at = place === undefined ? held : (place ?? undefined)
+        await keepAbout(now, {
+          ...about,
+          ...choices,
+          ...(helpers === undefined ? {} : { helpers: [...helpers] }),
+          ...(at === undefined ? {} : { place: at }),
+        })
+      }),
     rentals: async () => {
       const held = computeOf(nessa)
       if (held === undefined) return noRentals
@@ -1183,49 +1300,77 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
         }
       return rentalsOf(account, list, offered)
     },
-    plan: (entry, limits, place) =>
-      alone(entry, () => {
-        const change = ({ place: _old, ...about }: About): About => ({
-          ...about,
-          ...(place === undefined ? {} : { place }),
-          limits,
-          step: "plan",
-        })
-        return step(
-          entry,
-          { text: planning(entry.id, change(entry.about), limits) },
-          change,
-        )
+    moveTo: (entry, folder) =>
+      inTurn(entry, async (now) => {
+        unapproved(now, "it stays in its folder.")
+        // One whose lead was told nothing yet hears of it with the goal.
+        if (!now.started) await keepAbout(now, { ...now.about, folder })
+        else
+          await step(now, { text: moving(now.id, folder) }, (about) => ({
+            ...about,
+            folder,
+          }))
+      }),
+    plan: (entry) =>
+      inTurn(entry, async (now) => {
+        unapproved(now, "it needs no other plan.")
+        await step(now, { text: planning(now.id, now.problems) })
       }),
     giveBack: (entry) => alone(entry, () => giveBack(entry)),
     answer: (entry, answers) =>
       alone(entry, async () => {
         const [first] = answers
         if (first === undefined) return
+        const open = new Map(
+          unanswered(entry).map((each) => [each.number, each.revision]),
+        )
+        if (
+          answers.some(
+            ({ question: { number, revision } }) => open.get(number) !== revision,
+          )
+        )
+          throw new Failed("This was answered already, or is asked in another way now.")
         const { chat = entry.about.chat } = first.question
-        await step(entry, {
-          chat,
-          text: answering(answers),
-          records: answers.map(({ question, text }) => ({
-            key: `answers/${question.number}`,
-            value: { text, at: timing.now(), asked: question.revision },
-          })),
+        const folder = answers.find((each) => each.folder !== undefined)?.folder
+        await step(
+          entry,
+          {
+            chat,
+            text: answering(answers),
+            records: answers.map(({ question, text }) => ({
+              key: `answers/${question.number}`,
+              value: { text, at: timing.now(), asked: question.revision },
+            })),
+          },
+          (kept) => (folder === undefined ? kept : { ...kept, folder }),
+        )
+      }),
+    changePlan: (entry, text) =>
+      inTurn(entry, async (now) => {
+        unapproved(now, "what you asked for was not sent. Tell the lead in its chat.")
+        await step(now, {
+          text: changing(now.id, text),
+          records: saying(now, now.about.chat, text),
         })
       }),
-    changePlan: (entry, part, text) =>
-      alone(entry, () =>
-        step(entry, {
-          text: changing(entry.id, part, text),
-          records: saying(entry, entry.about.chat, text),
-        }),
-      ),
-    approve: (entry) =>
+    approve: (entry, agreed) =>
       alone(entry, async () => {
+        const { helpers = [], place, folder, owed } = entry.about
+        const { plan: seen, ...choices } = agreed
+        if (!alike({ helpers, limits: limitsOf(entry.about), place, folder }, choices))
+          throw new Failed(
+            "Its choices were changed in another tab. Look at them, then start it.",
+          )
+        if (owed !== undefined)
+          throw new Failed("The lead has not heard your last words yet. Try again soon.")
+        await stillAgreed(entry, seen)
         const kept = await rent(keptOf(entry))
         const { about } = kept
         const { machine } = about
-        await using(kept, () =>
-          step(
+        await using(kept, async () => {
+          // Renting takes a while, and the lead can write meanwhile.
+          if (about.place !== undefined) await stillAgreed(entry, seen)
+          await step(
             at(entry, kept),
             {
               text: approval(
@@ -1241,8 +1386,8 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
               approvedAt: timing.now(),
               clock: { spent: 0, since: timing.now() },
             }),
-          ),
-        )
+          )
+        })
       }),
     tell: (entry, chat, text) =>
       alone(entry, () => step(entry, { chat, text, records: saying(entry, chat, text) })),
@@ -1303,6 +1448,18 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
           }))
         await (renews ? using(kept, go) : go())
       }),
+    openPlan: async ({ about, document }) => {
+      if (document === undefined) return
+      const { window: tabs } = nessa.client
+      if (tabs === undefined) throw new Failed("This Nessa can't show it. Open its chat.")
+      await inWords(
+        tabs.openTab({
+          kind: "artifact",
+          sessionId: about.chat,
+          artifactId: document.artifact,
+        }),
+      )
+    },
     openChat: async (chat) => {
       try {
         await inWords(nessa.open({ kind: "session", sessionId: chat }))
@@ -1330,6 +1487,57 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
       })
       void read()
     },
-    save: (settings, revision) => write(settingsKey, settings, revision),
+    prefer: (change) => {
+      const kept = preferring.then(async () => {
+        const held = shown.records
+        if (held === undefined) throw new Failed("One moment, then try again.")
+        await write(
+          settingsKey,
+          { ...settingsOf(held), ...change },
+          held.get(settingsKey)?.revision ?? 0,
+        )
+      })
+      preferring = kept.catch(() => undefined)
+      return kept
+    },
+    pickFolder: async (asks) =>
+      (
+        await inWords(
+          nessa.pick({ kind: "folder", asks: cutTo(asks, longestAsk), here: true }),
+        )
+      )?.path,
+    pickModel: async ({ provider, model, effort }) => {
+      const picked = await inWords(
+        nessa.pick({
+          kind: "model",
+          ...(provider === undefined || model === undefined
+            ? {}
+            : {
+                value: {
+                  provider,
+                  modelId: model,
+                  ...(effort === undefined ? {} : { level: effort }),
+                },
+              }),
+        }),
+      )
+      if (picked === null) return undefined
+      return {
+        agent: picked.agent,
+        provider: picked.provider,
+        model: picked.modelId,
+        modelName: picked.name,
+        ...(picked.level === undefined ? {} : { effort: picked.level }),
+      }
+    },
+    openTab: async (at, title) => {
+      if (nessa.client.window === undefined) return false
+      try {
+        await nessa.client.window.openTab({ kind: "view", at, title })
+        return true
+      } catch {
+        return false
+      }
+    },
   }
 }

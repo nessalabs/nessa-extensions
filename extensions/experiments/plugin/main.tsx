@@ -21,5 +21,19 @@ if (root !== null && nessa !== undefined && isCurrent(nessa)) {
     ...clock,
     newId: () => crypto.randomUUID(),
   })
-  createRoot(root).render(<PluginApp store={store} clock={clock} />)
+  const page = createRoot(root)
+  let drawn = false
+  // The first context says which place this tab shows. It stays that one.
+  nessa.onContext(({ at }) => {
+    if (drawn) return
+    drawn = true
+    page.render(
+      <PluginApp
+        store={store}
+        clock={clock}
+        newId={() => crypto.randomUUID().slice(0, 8)}
+        at={at}
+      />,
+    )
+  })
 } else if (root !== null) root.textContent = "Update Nessa to use Experiments."

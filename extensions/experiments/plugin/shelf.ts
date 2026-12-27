@@ -19,14 +19,14 @@ export const firstShelf: ShelfState = { find: "", show: "all", sort: "latest" }
 
 /** Whether nothing goes on until the person does something. */
 export function needsYou(experiment: Experiment): boolean {
-  const { state, questions, entry } = experiment
+  const { state, questions, members } = experiment
   if (state === "done" || state === "broken") return false
   return (
     state === "unstarted" ||
     state === "review" ||
     state === "still" ||
     questions.length > 0 ||
-    (state === "setup" && entry.about.step !== "plan")
+    (state === "setup" && members[0]?.atWork === false)
   )
 }
 

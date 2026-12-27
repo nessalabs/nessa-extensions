@@ -2,9 +2,17 @@ import { describe, expect, it } from "vitest"
 
 import { computeOf, type Compute, type Nessa } from "./host.ts"
 import { examples } from "./brief.ts"
-import { entries, root, type Limits } from "./notebook.ts"
+import type { Place } from "./machines.ts"
+import {
+  entries,
+  limitsOf,
+  root,
+  unanswered,
+  type Entry,
+  type Limits,
+} from "./notebook.ts"
 import { defaultSettings, settingsOf } from "./settings.ts"
-import { experimentStore, Failed, type Store } from "./store.ts"
+import { experimentStore, Failed, type NewExperiment, type Store } from "./store.ts"
 
 class Refusal extends Error {
   constructor(readonly code: string) {
@@ -126,6 +134,7 @@ function nessa(
       hear({ projectId: "ch_aaaaaaaaaa" })
       return () => undefined
     },
+    pick: async () => null,
     refusal: (cause) => (cause instanceof Refusal ? cause.code : undefined),
     open: ({ sessionId }) => answer("open", { sessionId }),
     client: {
@@ -165,9 +174,21 @@ function opened(host: Nessa, clock = { now: 1_000_000 }) {
   return { store, later }
 }
 
+/** An experiment with its choices as its page shows them. */
+const asShown = (entry: Entry): Parameters<Store["approve"]> => [
+  entry,
+  {
+    helpers: entry.about.helpers ?? [],
+    limits: limitsOf(entry.about),
+    place: entry.about.place,
+    folder: entry.about.folder,
+    plan: { document: entry.documentRevision, numbers: entry.planRevision },
+  },
+]
+
 const quiet = () => new Promise((resolve) => setTimeout(resolve, 0))
 const listed = (store: Store) => entries(store.shown().records ?? new Map())
-const made = { goal: "G" }
+const made: NewExperiment = { goal: "G", lead: {}, helpers: [], limits: {} }
 
 describe("the plugin's store", () => {
   it("creates the experiment, its chat and its first message, and shows it", async () => {
@@ -219,20 +240,77 @@ describe("the plugin's store", () => {
       if (method === "sessions.create" && asked === 1) return "agent_not_configured"
       return method === "sessions.send" ? "request_reused" : undefined
     })
-    const { store } = opened(host)
+    const { sessions } = host.client
+    const { store } = opened({
+      ...host,
+      client: {
+        ...host.client,
+        sessions: {
+          ...sessions,
+          get: async () => ({
+            messages: calls
+              .filter((each) => each.method === "sessions.send")
+              .map((each) => ({ turnId: each.params.turnId, status: "completed" })),
+          }),
+        },
+      },
+    })
     store.watch()
-    await store.create({ ...made, agent: "kiro" }, defaultSettings)
+    await store.create({ ...made, lead: { agent: "kiro" } }, defaultSettings)
     await quiet()
     const [entry] = listed(store)
     if (entry === undefined) throw new Error("the experiment is not listed")
     await store.start(entry, { ...defaultSettings, agent: "codex" })
     await quiet()
     expect(listed(store)[0]?.about.started).toBe(true)
+    expect(calls.filter((each) => each.method === "sessions.send")).toHaveLength(1)
     expect(
       calls
         .filter((each) => each.method === "sessions.create")
         .map((each) => each.params.agent),
     ).toEqual(["kiro", "kiro"])
+  })
+
+  it("gives a folder picked before its lead was told with the goal, as a new message", async () => {
+    const { host, calls, arrived } = nessa((method, asked) =>
+      method === "sessions.send" && asked === 1 ? "agent_not_configured" : undefined,
+    )
+    const { store } = opened(host)
+    store.watch()
+    await store.create(made, defaultSettings)
+    await quiet()
+    const now = () => {
+      const [entry] = listed(store)
+      if (entry === undefined) throw new Error("the experiment is not listed")
+      return entry
+    }
+    await store.moveTo(now(), "/code/app")
+    expect(arrived).toEqual([])
+    await store.start(now(), defaultSettings)
+    expect(now().about).toMatchObject({ started: true, folder: "/code/app" })
+    expect(arrived).toEqual([expect.stringContaining("## Where to work\n/code/app")])
+    const ids = calls
+      .filter((each) => each.method === "sessions.send")
+      .map((each) => each.params.requestId)
+    expect(ids).toHaveLength(3)
+    expect(ids[1]).toBe(ids[0])
+    expect(ids[2]).not.toBe(ids[0])
+  })
+
+  it("is started also when another window changed it meanwhile", async () => {
+    const { host, held } = nessa((method) => {
+      if (method !== "sessions.send") return undefined
+      const [about] = [...held.values()]
+      if (about === undefined) throw new Error("nothing is kept")
+      const json = JSON.stringify({ ...JSON.parse(about.json), limits: { runs: 9 } })
+      held.set(about.key, { ...about, json, revision: about.revision + 100 })
+      return undefined
+    })
+    const { store } = opened(host)
+    store.watch()
+    expect((await store.create(made, defaultSettings)).trouble).toBeUndefined()
+    const [about] = [...held.values()].map((each) => JSON.parse(each.json) as unknown)
+    expect(about).toMatchObject({ started: true, limits: { runs: 9 } })
   })
 
   it("refuses what is too long before anything is made", async () => {
@@ -327,21 +405,100 @@ describe("the plugin's store", () => {
     expect(calls.some((each) => each.method === "sessions.send")).toBe(false)
   })
 
-  it("uses saved settings at once, and refuses a save over someone else's", async () => {
+  it("keeps each changed setting over the ones that were kept before", async () => {
     let down = false
     const { host } = nessa((method) =>
       down && method === "records.list" ? "too_many_requests" : undefined,
     )
     const { store } = opened(host)
+    await expect(store.prefer({ layout: "list" })).rejects.toBeInstanceOf(Failed)
     store.watch()
     await quiet()
     down = true
-    const saved = await store.save({ runs: 5, instructions: "new" }, 0)
-    expect(settingsOf(store.shown().records ?? new Map()).instructions).toBe("new")
-    await expect(store.save(defaultSettings, 0)).rejects.toMatchObject({
+    await Promise.all([
+      store.prefer({ instructions: "new" }),
+      store.prefer({ layout: "list" }),
+      store.prefer({ helpers: [{ count: 300 }] }),
+    ])
+    expect(settingsOf(store.shown().records ?? new Map())).toEqual({
+      instructions: "new",
+      layout: "list",
+      helpers: [{ count: 300 }],
+    })
+  })
+
+  it("says when settings were changed in another window, and keeps the next change", async () => {
+    let moved = true
+    const { host } = nessa((method) =>
+      moved && method === "record.write" ? "revision_moved" : undefined,
+    )
+    const { store } = opened(host)
+    store.watch()
+    await quiet()
+    await expect(store.prefer({ layout: "list" })).rejects.toMatchObject({
       code: "revision_moved",
     })
-    await store.save(defaultSettings, saved)
+    moved = false
+    await store.prefer({ layout: "grid" })
+    expect(settingsOf(store.shown().records ?? new Map()).layout).toBe("grid")
+  })
+
+  it("has the person pick in Nessa's own windows, and takes a closed one for nothing", async () => {
+    const { host } = nessa()
+    const asked: unknown[] = []
+    const answers = [
+      { machine: "m", machineName: "This Mac", path: "/code/app" },
+      { provider: "p", modelId: "big", level: "high", name: "Big", agent: "codex" },
+      null,
+      null,
+      null,
+      null,
+    ]
+    const pick = async (what: unknown) => {
+      asked.push(what)
+      return answers[asked.length - 1]
+    }
+    const { store } = opened({ ...host, pick: pick as Nessa["pick"] })
+    expect(await store.pickFolder("Where?")).toBe("/code/app")
+    const picked = await store.pickModel({ agent: "claude" })
+    expect(picked).toEqual({
+      agent: "codex",
+      provider: "p",
+      model: "big",
+      modelName: "Big",
+      effort: "high",
+    })
+    expect(await store.pickModel(picked ?? {})).toBeUndefined()
+    expect(await store.pickFolder("Where?")).toBeUndefined()
+    await store.pickFolder("w".repeat(200))
+    await store.pickFolder("w".repeat(201))
+    expect(asked.slice(-2)).toMatchObject([
+      { asks: "w".repeat(200) },
+      { asks: `${"w".repeat(199)}…` },
+    ])
+    expect(asked.slice(0, 3)).toEqual([
+      { kind: "folder", asks: "Where?", here: true },
+      { kind: "model" },
+      { kind: "model", value: { provider: "p", modelId: "big", level: "high" } },
+    ])
+  })
+
+  it("opens a place in a tab of its own, and says when there is none to be had", async () => {
+    const { host } = nessa()
+    const tabs: unknown[] = []
+    const withTabs = (openTab: (tab: unknown) => Promise<unknown>): Nessa => ({
+      ...host,
+      client: { ...host.client, window: { openTab } },
+    })
+    expect(
+      await opened(withTabs(async (tab) => tabs.push(tab))).store.openTab("x1", "One"),
+    ).toBe(true)
+    expect(tabs).toEqual([{ kind: "view", at: "x1", title: "One" }])
+    expect(await opened(host).store.openTab("x1", "One")).toBe(false)
+    const refusing = withTabs(async () => {
+      throw new Refusal("plugin_tabs_off")
+    })
+    expect(await opened(refusing).store.openTab("x1", "One")).toBe(false)
   })
 
   it("deletes what an agent writes after its experiment is gone", async () => {
@@ -373,7 +530,7 @@ describe("the plugin's store", () => {
     store.watch()
     const { id } = await store.create(made, defaultSettings)
     await host.client.records.set({ key: `${root}${id}/notes/1`, json: "{}" })
-    await store.save(defaultSettings, 0)
+    await store.prefer({ layout: "list" })
     await quiet()
     const [entry] = listed(store)
     if (entry === undefined) throw new Error("the experiment is not listed")
@@ -394,6 +551,7 @@ async function underway(
     readonly running: boolean
     readonly createdAtMs?: number
   }[],
+  place?: Place,
 ) {
   const clock = { now: 1_000_000 }
   const refused = new Map<string, string | (() => string | undefined)>()
@@ -427,7 +585,15 @@ async function underway(
   }
   const { store, later } = opened(host, clock)
   store.watch()
-  const { id } = await store.create(made, defaultSettings)
+  const { id } = await store.create(
+    {
+      ...made,
+      helpers: [{ count: 1, name: "Wren" }],
+      limits,
+      ...(place === undefined ? {} : { place }),
+    },
+    defaultSettings,
+  )
   await quiet()
   const now = () => {
     const [entry] = listed(store)
@@ -451,8 +617,6 @@ async function underway(
     fake.calls
       .filter((each) => each.method === "turns.stop")
       .map((each) => `${String(each.params.sessionId)} ${String(each.params.turnId)}`)
-  await store.choose(now(), [{ name: "Wren" }])
-  await store.plan(now(), limits)
   await say("plan", { ...examples.plan, baseline: examples.baseline })
   await say("document", examples.document)
   await pass(1)
@@ -482,11 +646,169 @@ describe("an experiment from its goal to its end", () => {
   it("goes step by step, and tells the lead at each", async () => {
     const { store, now, sent } = await underway({ runs: 3 }, () => [])
     expect(now().about).toMatchObject({ step: "plan", limits: { runs: 3 } })
-    expect(sent().at(-1)?.params.text).toContain("Write the plan now")
-    await store.approve(now())
+    expect(sent().at(-1)?.params.text).toContain("## The plan")
+    await store.approve(...asShown(now()))
     expect(sent().at(-1)?.params.text).toContain("approved the plan")
     expect(now().about.step).toBeUndefined()
     expect(now().about.clock).toEqual({ spent: 0, since: 1_060_000 })
+  })
+
+  it("keeps what is chosen before the plan is approved, and tells the lead with it", async () => {
+    const { store, now, sent } = await underway({ runs: 3 }, () => [], boat)
+    await store.choose(now(), { limits: { runs: 7 }, helpers: [{ count: 40 }] })
+    expect(now().about).toMatchObject({
+      limits: { runs: 7 },
+      helpers: [{ count: 40 }],
+      place: boat,
+    })
+    await store.choose(now(), { place: null })
+    expect(now().about.place).toBeUndefined()
+    const told = sent().length
+    await store.approve(...asShown(now()))
+    expect(sent()).toHaveLength(told + 1)
+    expect(sent().at(-1)?.params.text).toContain("7 runs are done")
+    expect(sent().at(-1)?.params.text).toContain("You lead 40 helpers. ")
+    expect(sent().at(-1)?.params.text).toContain("It runs on this computer")
+  })
+
+  it("starts nothing with other choices than the person saw, and rents nothing", async () => {
+    const { store, now, sent, calls, host, clock } = await underway({ runs: 5 }, () => [])
+    const seen = asShown(now())[1]
+    const other = opened(host, clock)
+    other.store.watch()
+    await quiet()
+    const [there] = listed(other.store)
+    if (there === undefined) throw new Error("nothing is listed")
+    await other.store.choose(there, { place: boat })
+    store.watch()
+    await quiet()
+    expect(now().about.place).toEqual(boat)
+    const told = sent().length
+    await expect(store.approve(now(), seen)).rejects.toThrow(/another tab/)
+    expect(sent()).toHaveLength(told)
+    expect(calls.some((each) => each.method === "compute.start")).toBe(false)
+    expect(now().about.step).toBe("plan")
+  })
+
+  it("starts no plan that was written again since the person saw it", async () => {
+    const { store, now, say, sent } = await underway({ runs: 5 }, () => [])
+    const seen = asShown(now())[1]
+    const told = sent().length
+    // Not read by the page yet.
+    await say("plan", { ...examples.plan, target: 99, baseline: examples.baseline })
+    await expect(store.approve(now(), seen)).rejects.toThrow(/changed just now/)
+    expect(sent()).toHaveLength(told)
+    expect(now().about.step).toBe("plan")
+  })
+
+  it("starts nothing over a question the page has not read yet", async () => {
+    const { store, now, say, sent } = await underway({}, () => [])
+    const told = sent().length
+    await say("questions/1", examples.folder)
+    await expect(store.approve(...asShown(now()))).rejects.toThrow(/asked something/)
+    expect(sent()).toHaveLength(told)
+  })
+
+  it("starts nothing while the lead is at work on the plan, also when the page can't know yet", async () => {
+    let busy: string | undefined
+    const { store, now, sent } = await underway({}, () =>
+      busy === undefined ? [] : [{ sessionId: busy, running: true }],
+    )
+    busy = now().about.chat
+    const told = sent().length
+    await expect(store.approve(...asShown(now()))).rejects.toThrow(/changing the plan/)
+    expect(sent()).toHaveLength(told)
+    busy = undefined
+    await store.approve(...asShown(now()))
+    await expect(store.moveTo(now(), "/other")).rejects.toThrow(/approved already/)
+    await expect(store.changePlan(now(), "More.")).rejects.toThrow(/approved already/)
+    expect(store.shown().stuck.get(now().id)).toContain("was not sent")
+  })
+
+  it("starts nothing while the lead has not heard what was said last", async () => {
+    const { store, now, sent, refuse, arrived } = await underway({}, () => [])
+    refuse("sessions.send", "unavailable")
+    await store.changePlan(now(), "Measure the other set.")
+    refuse("sessions.send", undefined)
+    const told = sent().length
+    await expect(store.approve(...asShown(now()))).rejects.toThrow(/not heard/)
+    expect(sent()).toHaveLength(told)
+    expect(arrived.some((each) => each.includes("approved the plan"))).toBe(false)
+  })
+
+  it("keeps a choice after what is under way, over what that left", async () => {
+    const { store, now } = await underway({}, () => [])
+    const before = now()
+    const moving = store.moveTo(before, "/code/web")
+    await store.choose(before, { limits: { runs: 7 } })
+    await moving
+    expect(now().about).toMatchObject({ folder: "/code/web", limits: { runs: 7 } })
+    await store.approve(...asShown(now()))
+    await expect(store.choose(now(), { place: boat })).rejects.toThrow(/approved already/)
+    // Said on the experiment too: the form it was made in is gone by then.
+    expect(store.shown().stuck.get(now().id)).toContain("was not kept")
+  })
+
+  it("takes an answer once, whoever gives it first", async () => {
+    const { store, now, sent, say, pass } = await underway({}, () => [])
+    await say("questions/1", examples.folder)
+    await pass(1)
+    const [question] = unanswered(now())
+    if (question === undefined) throw new Error("nothing is asked")
+    await store.answer(now(), [{ question, text: "/one", folder: "/one" }])
+    const told = sent().length
+    await expect(
+      store.answer(now(), [{ question, text: "/two", folder: "/two" }]),
+    ).rejects.toThrow(/answered already/)
+    expect(sent()).toHaveLength(told)
+    expect(now().about.folder).toBe("/one")
+  })
+
+  it("works in the folder that was picked, as an answer or later", async () => {
+    const { store, now, sent, say, pass } = await underway({}, () => [])
+    await say("questions/1", examples.folder)
+    await pass(1)
+    const [question] = unanswered(now())
+    if (question === undefined) throw new Error("nothing is asked")
+    await store.answer(now(), [{ question, text: "/code/app", folder: "/code/app" }])
+    expect(now().about.folder).toBe("/code/app")
+    expect(unanswered(now())).toEqual([])
+    expect(sent().at(-1)?.params.text).toContain("/code/app")
+    await store.moveTo(now(), "/code/web")
+    expect(now().about.folder).toBe("/code/web")
+    expect(sent().at(-1)?.params.text).toContain("Work in /code/web")
+  })
+
+  it("asks for a plan again, and for a change to it, and starts nothing", async () => {
+    const { store, now, sent } = await underway({}, () => [])
+    await store.plan(now())
+    expect(sent().at(-1)?.params.text).toMatch(/can't be shown yet[^]*## The plan/)
+    await store.changePlan(now(), "Use fewer questions")
+    expect(sent().at(-1)?.params.text).toContain("Use fewer questions")
+    expect(now().about).toMatchObject({ step: "plan" })
+    expect(now().about.clock).toBeUndefined()
+  })
+
+  it("shows the plan as the document its lead published", async () => {
+    const all = await underway({}, () => [])
+    await expect(all.store.openPlan(all.now())).rejects.toBeInstanceOf(Failed)
+    const tabs: unknown[] = []
+    const { host } = all
+    const { store } = opened({
+      ...host,
+      client: {
+        ...host.client,
+        window: { openTab: async (tab) => tabs.push(tab) },
+      },
+    })
+    await store.openPlan(all.now())
+    expect(tabs).toEqual([
+      {
+        kind: "artifact",
+        sessionId: all.now().about.chat,
+        artifactId: examples.document.artifact,
+      },
+    ])
   })
 
   it("shows the lead at work as soon as it was told, before Nessa lists it so", async () => {
@@ -496,7 +818,7 @@ describe("an experiment from its goal to its end", () => {
     ])
     await pass(1)
     expect(store.shown().chats?.get(now().about.chat)?.running).toBe(false)
-    await store.approve(now())
+    await store.approve(...asShown(now()))
     expect(store.shown().chats?.get(now().about.chat)?.running).toBe(true)
     running = true
     await pass(1)
@@ -506,16 +828,16 @@ describe("an experiment from its goal to its end", () => {
   it("takes a step once, however often it is asked for", async () => {
     const { store, now, sent } = await underway({ runs: 3 }, () => [])
     const before = now()
-    await store.approve(before)
+    await store.approve(...asShown(before))
     const told = sent().length
-    await expect(store.approve(before)).rejects.toBeInstanceOf(Failed)
+    await expect(store.approve(...asShown(before))).rejects.toBeInstanceOf(Failed)
     expect(sent()).toHaveLength(told)
   })
 
   it("keeps a step whose message could not be sent, and sends it once later", async () => {
     const { store, now, arrived, pass, refuse } = await underway({ minutes: 3 }, () => [])
     refuse("sessions.send", "unavailable")
-    await store.approve(now())
+    await store.approve(...asShown(now()))
     expect(now().about.step).toBeUndefined()
     expect(store.shown().stuck.get(now().id)).toContain("have not been told")
     await pass(10)
@@ -534,10 +856,10 @@ describe("an experiment from its goal to its end", () => {
     const { store, now, sent, refuse } = await underway({}, () => [])
     const told = sent().length
     refuse("record.write", "unavailable")
-    await expect(store.approve(now())).rejects.toBeInstanceOf(Failed)
+    await expect(store.approve(...asShown(now()))).rejects.toBeInstanceOf(Failed)
     expect(sent()).toHaveLength(told)
     refuse("record.write", undefined)
-    await store.approve(now())
+    await store.approve(...asShown(now()))
     await store.pause(now())
     refuse("record.write", "unavailable")
     await expect(store.resume(now(), false)).rejects.toBeInstanceOf(Failed)
@@ -550,12 +872,12 @@ describe("an experiment from its goal to its end", () => {
     await expect(store.tell(now(), "helper", "Hello")).rejects.toThrow(/deleted/)
     refuse("sessions.send", undefined)
     expect(now().about.owed).toBeUndefined()
-    await store.approve(now())
+    await store.approve(...asShown(now()))
   })
 
   it("stops again what a message woke after another window paused it", async () => {
     const { store, now, pass, stopped, refuse, say } = await underway({}, () => [])
-    await store.approve(now())
+    await store.approve(...asShown(now()))
     refuse("sessions.send", () => {
       const { owed: _owed, ...about } = now().about
       void say("about", { ...about, clock: { spent: 0 } })
@@ -569,7 +891,7 @@ describe("an experiment from its goal to its end", () => {
 
   it("goes on once, as under way, when that was asked, stopped and asked again", async () => {
     const { store, now, arrived, refuse } = await underway({}, () => [])
-    await store.approve(now())
+    await store.approve(...asShown(now()))
     await store.end(now(), "Enough")
     refuse("sessions.send", "unavailable")
     await store.resume(now(), false)
@@ -601,13 +923,13 @@ describe("an experiment from its goal to its end", () => {
   it("is over when the chat it should go on in was deleted", async () => {
     const { store, now, refuse } = await underway({}, () => [])
     refuse("sessions.send", "session_deleted")
-    await expect(store.approve(now())).rejects.toThrow(/deleted/)
+    await expect(store.approve(...asShown(now()))).rejects.toThrow(/deleted/)
     expect(now().about.ended?.why).toContain("deleted")
   })
 
   it("tells the lead of new limits while it works, and only then", async () => {
     const { store, now, sent } = await underway({ runs: 3 }, () => [])
-    await store.approve(now())
+    await store.approve(...asShown(now()))
     await store.limit(now(), { runs: 9 })
     expect(sent().at(-1)?.params.text).toContain("9 runs are done")
     await store.pause(now())
@@ -651,7 +973,7 @@ describe("an experiment from its goal to its end", () => {
 
   it("stops everyone when a limit is used up, and says which", async () => {
     const { store, now, say, pass, stopped } = await underway({ runs: 1 }, () => [])
-    await store.approve(now())
+    await store.approve(...asShown(now()))
     await say("agents/wren", { ...examples.agent, chat: "helper" })
     await say("runs/1", examples.run)
     await pass(1)
@@ -667,7 +989,7 @@ describe("an experiment from its goal to its end", () => {
 
   it("holds a limit when Nessa can't say who is at work, and says when a stop failed", async () => {
     const { store, now, say, pass, refuse } = await underway({ runs: 1 }, () => [])
-    await store.approve(now())
+    await store.approve(...asShown(now()))
     await say("runs/1", examples.run)
     refuse("sessions.get", "unavailable")
     await pass(1)
@@ -689,7 +1011,7 @@ describe("an experiment from its goal to its end", () => {
       { sessionId: "silent", running: true, createdAtMs: 1_000_000 },
       { sessionId: "resting", running: false, createdAtMs: 1_000_000 },
     ])
-    await store.approve(now())
+    await store.approve(...asShown(now()))
     await store.pause(now())
     expect(stopped()).toContain("silent now")
     expect(stopped()).not.toContain("resting now")
@@ -697,7 +1019,7 @@ describe("an experiment from its goal to its end", () => {
 
   it("stops the others when one chat was deleted or could not be stopped", async () => {
     const { store, now, say, pass, stopped, refuse } = await underway({}, () => [])
-    await store.approve(now())
+    await store.approve(...asShown(now()))
     await say("agents/wren", { ...examples.agent, chat: "helper" })
     await pass(1)
     let reads = 0
@@ -722,7 +1044,7 @@ describe("an experiment from its goal to its end", () => {
     } = await underway({}, () => [
       { sessionId: "young", running: true, createdAtMs: clock.now },
     ])
-    await store.approve(now())
+    await store.approve(...asShown(now()))
     clock.now = time.now - 2_000
     const paused = store.pause(now())
     await quiet()
@@ -735,7 +1057,7 @@ describe("an experiment from its goal to its end", () => {
 
   it("asks nobody to go on while it is being deleted", async () => {
     const { store, now, say, pass, refuse, arrived } = await underway({}, () => [])
-    await store.approve(now())
+    await store.approve(...asShown(now()))
     await say("runs/1", examples.run)
     await pass(1)
     const told = arrived.length
@@ -750,7 +1072,7 @@ describe("an experiment from its goal to its end", () => {
 
   it("stops its agents when an agent wrote over it and it is deleted", async () => {
     const { store, now, say, pass, stopped } = await underway({}, () => [])
-    await store.approve(now())
+    await store.approve(...asShown(now()))
     const { chat } = now().about
     await say("about", { chat })
     await pass(1)
@@ -760,10 +1082,12 @@ describe("an experiment from its goal to its end", () => {
   })
 
   it("counts no time while it is paused", async () => {
+    let running = false
     const { store, now, pass } = await underway({ minutes: 30 }, () => [
-      { sessionId: "00000002-id", running: true },
+      { sessionId: "00000002-id", running },
     ])
-    await store.approve(now())
+    await store.approve(...asShown(now()))
+    running = true
     await pass(20)
     await store.pause(now())
     await pass(500)
@@ -777,7 +1101,7 @@ describe("an experiment from its goal to its end", () => {
 
   it("asks agents that came to rest to go on, once for each step of progress", async () => {
     const { store, now, say, pass, sent } = await underway({}, () => [])
-    await store.approve(now())
+    await store.approve(...asShown(now()))
     const asked = () =>
       sent().filter((each) => String(each.params.text).startsWith("Your turn ended"))
         .length
@@ -794,7 +1118,7 @@ describe("an experiment from its goal to its end", () => {
 
   it("ends when the lead says it is over, and goes on when asked", async () => {
     const { store, now, say, pass, sent } = await underway({}, () => [])
-    await store.approve(now())
+    await store.approve(...asShown(now()))
     await say("finish", examples.finish)
     await pass(1)
     expect(now().about.ended?.why).toBe(examples.finish.text)
@@ -816,13 +1140,7 @@ const boat = {
 
 describe("an experiment on a rented machine", () => {
   const rented = async (limits: Limits = {}) => {
-    const all = await underway({}, () => [])
-    await all.store.back(all.now(), "limits")
-    await all.store.plan(all.now(), limits, boat)
-    await all.say("plan", { ...examples.plan, baseline: examples.baseline })
-    await all.say("document", examples.document)
-    await all.pass(1)
-    return all
+    return underway(limits, () => [], boat)
   }
   const calledFor = (all: Awaited<ReturnType<typeof rented>>, method: string) =>
     all.calls.filter((each) => each.method === method)
@@ -842,7 +1160,7 @@ describe("an experiment on a rented machine", () => {
   it("rents only once the plan is approved, and tells the lead which machine", async () => {
     const all = await rented()
     expect(calledFor(all, "compute.start")).toHaveLength(0)
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     const { machine, step } = all.now().about
     expect(calledFor(all, "compute.start").map((each) => each.params)).toEqual([
       {
@@ -866,12 +1184,14 @@ describe("an experiment on a rented machine", () => {
     const all = await rented()
     const told = all.sent().length
     all.refuse("compute.start", "compute_no_room")
-    await expect(all.store.approve(all.now())).rejects.toThrow(/no machine of this kind/)
+    await expect(all.store.approve(...asShown(all.now()))).rejects.toThrow(
+      /no machine of this kind/,
+    )
     expect(all.machines.size).toBe(0)
     expect(all.sent()).toHaveLength(told)
     expect(all.now().about.step).toBe("plan")
     all.refuse("compute.start", undefined)
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     expect(all.now().about.machine?.number).toBe(2)
     expect(all.machines.size).toBe(1)
   })
@@ -880,7 +1200,7 @@ describe("an experiment on a rented machine", () => {
     const all = await rented()
     all.refuse("compute.start", "compute_uncertain")
     all.refuse("compute.stop", "compute_unavailable")
-    await expect(all.store.approve(all.now())).rejects.toBeInstanceOf(Failed)
+    await expect(all.store.approve(...asShown(all.now()))).rejects.toBeInstanceOf(Failed)
     await all.pass(1)
     expect(all.machines.size).toBe(1)
     expect(all.store.shown().stuck.get(all.now().id)).toContain("could not be stopped")
@@ -912,7 +1232,7 @@ describe("an experiment on a rented machine", () => {
 
   it("gives the machine back when it ends, and rents another to go on", async () => {
     const all = await rented()
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     all.clock.now += 3_600_000
     await all.store.end(all.now(), "Enough")
     expect(all.machines.size).toBe(0)
@@ -928,7 +1248,7 @@ describe("an experiment on a rented machine", () => {
 
   it("keeps the machine through a pause, unless it is given back", async () => {
     const all = await rented()
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     await all.store.pause(all.now())
     expect(all.machines.size).toBe(1)
     await all.store.giveBack(all.now())
@@ -941,19 +1261,19 @@ describe("an experiment on a rented machine", () => {
 
   it("ends when its machine is gone, or its time is up", async () => {
     const lost = await rented()
-    await lost.store.approve(lost.now())
+    await lost.store.approve(...asShown(lost.now()))
     lost.machines.clear()
     await lost.pass(5)
     expect(lost.now().about.ended?.why).toBe("Its machine stopped")
     const late = await rented()
-    await late.store.approve(late.now())
+    await late.store.approve(...asShown(late.now()))
     await late.pass(125)
     expect(late.now().about.ended?.why).toBe("The time of its machine is up")
   })
 
   it("is not deleted while its machine can't be stopped", async () => {
     const all = await rented()
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     all.refuse("compute.stop", "compute_unavailable")
     await expect(all.store.remove(all.now())).rejects.toBeInstanceOf(Failed)
     expect(all.now().about.machine).toBeDefined()
@@ -964,7 +1284,7 @@ describe("an experiment on a rented machine", () => {
 
   it("asks again for a stop it never heard of, also when the time is up", async () => {
     const all = await rented()
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     all.refuse("compute.stop", "compute_unavailable")
     await all.pass(125)
     expect(all.now().about.ended).toBeDefined()
@@ -983,21 +1303,21 @@ describe("an experiment on a rented machine", () => {
     const all = await rented()
     all.refuse("compute.start", "compute_uncertain")
     all.refuse("compute.stop", "compute_unavailable")
-    await expect(all.store.approve(all.now())).rejects.toBeInstanceOf(Failed)
+    await expect(all.store.approve(...asShown(all.now()))).rejects.toBeInstanceOf(Failed)
     all.clock.now += 1_800_000
     all.refuse("compute.start", undefined)
     all.refuse("compute.stop", undefined)
     await all.pass(1)
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     expect(all.now().about.machine?.before).toBeGreaterThan(0.2)
   })
 
   it("stops what it rented when another window went on or deleted it meanwhile", async () => {
     const all = await rented()
     const stale = all.now()
-    await all.store.approve(stale)
+    await all.store.approve(...asShown(stale))
     const group = all.now().about.machine?.group ?? ""
-    await expect(all.store.approve(stale)).rejects.toBeInstanceOf(Failed)
+    await expect(all.store.approve(...asShown(stale))).rejects.toBeInstanceOf(Failed)
     expect([...all.machines]).toEqual([group])
     expect(calledFor(all, "compute.stop")).toHaveLength(0)
   })
@@ -1005,7 +1325,7 @@ describe("an experiment on a rented machine", () => {
   it("sends no start that names a machine whose time is up", async () => {
     const all = await rented()
     all.refuse("sessions.send", "unavailable")
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     const old = all.now().about.machine?.group ?? ""
     expect(all.now().about.owed?.begins).toBe(true)
     await all.pass(125)
@@ -1025,7 +1345,7 @@ describe("an experiment on a rented machine", () => {
 
   it("stops its machine when an agent wrote over it and it is deleted", async () => {
     const all = await rented()
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     all.machines.add("xp-another-1")
     await all.say("about", { title: "Mine now" })
     await all.pass(1)
@@ -1037,7 +1357,7 @@ describe("an experiment on a rented machine", () => {
   it("keeps a start nobody heard until another machine is there to name", async () => {
     const all = await rented()
     all.refuse("sessions.send", "unavailable")
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     await all.pass(125)
     all.refuse("sessions.send", undefined)
     all.refuse("compute.start", "compute_no_room")
@@ -1054,7 +1374,7 @@ describe("an experiment on a rented machine", () => {
 
   it("leaves its machine to another window that works on it already", async () => {
     const all = await rented()
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     await all.store.end(all.now(), "Enough")
     const { ended: _over, machine: _old, ...about } = all.now().about
     const compute = computeOf(all.host)
@@ -1088,7 +1408,7 @@ describe("an experiment on a rented machine", () => {
 
   it("keeps one that was written over while its machines can't be listed", async () => {
     const all = await rented()
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     await all.say("about", { title: "Mine now" })
     await all.pass(1)
     all.refuse("compute.groups", "compute_unavailable")
@@ -1103,12 +1423,12 @@ describe("an experiment on a rented machine", () => {
       all.machines.clear()
       return "compute_left_running"
     })
-    await expect(all.store.approve(all.now())).rejects.toBeInstanceOf(Failed)
+    await expect(all.store.approve(...asShown(all.now()))).rejects.toBeInstanceOf(Failed)
     await expect(all.store.remove(all.now())).rejects.toBeInstanceOf(Failed)
     all.machines.add(all.now().about.machine?.group ?? "")
     await all.pass(1)
     expect(all.machines.size).toBe(0)
-    await expect(all.store.approve(all.now())).rejects.toThrow()
+    await expect(all.store.approve(...asShown(all.now()))).rejects.toThrow()
     await all.pass(4)
     expect(all.now().about.machine?.stopped).toBe(all.now().about.machine?.from)
     await all.store.remove(all.now())
@@ -1116,7 +1436,7 @@ describe("an experiment on a rented machine", () => {
 
   it("does not take a signed out account for a stop", async () => {
     const all = await rented()
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     all.refuse("compute.stop", "compute_not_connected")
     await all.store.end(all.now(), "Enough")
     expect(all.now().about.ended?.open).toBeUndefined()
@@ -1124,6 +1444,22 @@ describe("an experiment on a rented machine", () => {
     all.refuse("compute.stop", undefined)
     await all.pass(2)
     expect(all.machines.size).toBe(0)
+  })
+
+  it("gives a machine back when the plan was written again while it was rented", async () => {
+    const all = await rented()
+    const compute = computeOf(all.host)
+    if (compute === undefined) throw new Error("nothing to rent with")
+    const { startComputeGroup: start } = compute
+    compute.startComputeGroup = async (params) => {
+      await all.say("plan", { ...examples.plan, target: 99, baseline: examples.baseline })
+      return start(params)
+    }
+    const told = all.sent().length
+    await expect(all.store.approve(...asShown(all.now()))).rejects.toThrow(/changed just/)
+    expect(all.sent()).toHaveLength(told)
+    expect(all.machines.size).toBe(0)
+    expect(all.now().about.step).toBe("plan")
   })
 
   it("gives back what was being rented when the page was loaded again", async () => {
@@ -1135,7 +1471,7 @@ describe("an experiment on a rented machine", () => {
       await start(params)
       return new Promise(() => undefined)
     }
-    void all.store.approve(all.now())
+    void all.store.approve(...asShown(all.now()))
     await quiet()
     expect(all.machines.size).toBe(1)
     const again = opened(all.host, all.clock)
@@ -1146,15 +1482,14 @@ describe("an experiment on a rented machine", () => {
       if (entry === undefined) throw new Error("nothing is listed")
       return entry
     }
-    await again.store.back(now(), "limits")
-    await again.store.plan(now(), {})
-    await again.store.approve(now())
+    await again.store.choose(now(), { place: null })
+    await again.store.approve(...asShown(now()))
     expect(all.machines.size).toBe(0)
   })
 
   it("stops nothing when a limit was raised before it could say that it is over", async () => {
     const all = await rented({ minutes: 30 })
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     const other = opened(all.host, all.clock)
     other.store.watch()
     await quiet()
@@ -1180,12 +1515,12 @@ describe("an experiment on a rented machine", () => {
   it("keeps the money limit while nobody hears the start, and through a pause", async () => {
     const unheard = await rented({ money: 0.25 })
     unheard.refuse("sessions.send", "agent_not_configured")
-    await unheard.store.approve(unheard.now())
+    await unheard.store.approve(...asShown(unheard.now()))
     await unheard.pass(35)
     expect(unheard.machines.size).toBe(0)
     expect(unheard.now().about.ended?.why).toContain("is spent")
     const paused = await rented({ money: 0.25 })
-    await paused.store.approve(paused.now())
+    await paused.store.approve(...asShown(paused.now()))
     await paused.store.pause(paused.now())
     await paused.pass(20)
     expect(paused.machines.size).toBe(1)
@@ -1198,14 +1533,14 @@ describe("an experiment on a rented machine", () => {
     const all = await rented()
     for (const method of ["start", "stop", "group", "groups"])
       all.refuse(`compute.${method}`, "not_allowed")
-    await expect(all.store.approve(all.now())).rejects.toBeInstanceOf(Failed)
+    await expect(all.store.approve(...asShown(all.now()))).rejects.toBeInstanceOf(Failed)
     await all.store.remove(all.now())
     expect(all.machines.size).toBe(0)
   })
 
   it("remembers through a new page that nobody wants a machine", async () => {
     const all = await rented()
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     await all.store.pause(all.now())
     await all.store.giveBack(all.now())
     all.refuse("compute.start", "compute_uncertain")
@@ -1223,7 +1558,7 @@ describe("an experiment on a rented machine", () => {
   /** One that went on, whose page was loaded again before its machine was answered. */
   const reloaded = async (left: (all: Awaited<ReturnType<typeof rented>>) => void) => {
     const all = await rented()
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     await all.store.end(all.now(), "Enough")
     const compute = computeOf(all.host)
     if (compute === undefined) throw new Error("nothing to rent with")
@@ -1249,7 +1584,7 @@ describe("an experiment on a rented machine", () => {
 
   it("gives back what was rented for a paused one by a page that is gone", async () => {
     const all = await rented()
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     await all.store.pause(all.now())
     await all.store.giveBack(all.now())
     const compute = computeOf(all.host)
@@ -1300,7 +1635,7 @@ describe("an experiment on a rented machine", () => {
 
   it("can be deleted without the permission once its machine's time is long up", async () => {
     const all = await rented()
-    await all.store.approve(all.now())
+    await all.store.approve(...asShown(all.now()))
     all.refuse("compute.stop", "not_allowed")
     await expect(all.store.remove(all.now())).rejects.toBeInstanceOf(Failed)
     all.clock.now += 7_200_000 + 300_000
