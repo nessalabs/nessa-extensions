@@ -252,6 +252,8 @@ changed or measured before the plan is approved.
   and the person decides. Prices come from Nessa's public price list, or from a
   connected account's own offers, and every sum is an estimate, marked `*`.
   Without the right `compute.change.everywhere` all of it runs on this computer.
+- **The plan is a document**, so the app asks for `artifacts.change`: without it
+  Nessa refuses the lead's `publish_file`, and no plan can be shown.
 - **A machine is rented for one experiment**, once the plan is approved. `about`
   names it before it is asked for, so it can always be found. It is given back
   when the experiment ends, is deleted, or never began because renting or telling
