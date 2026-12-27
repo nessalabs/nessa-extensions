@@ -2451,11 +2451,17 @@ svg.chat {
   max-width: 62ch;
 }
 .btn.danger {
+  height: 32px;
+  min-height: 32px;
   background: var(--bad);
   color: var(--bg);
+  font-size: 13px;
 }
 .confirm .end {
   margin-top: 16px;
+}
+.confirm .quiet {
+  height: 32px;
 }
 .heard {
   grid-template-columns: auto minmax(0, 1fr) auto;
