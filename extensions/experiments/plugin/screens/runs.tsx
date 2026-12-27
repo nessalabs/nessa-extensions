@@ -130,7 +130,7 @@ function columnsOf(
       by: (run) => run.minutes,
       cell: (run) => (
         <span className="sub" title={ago(run.startedAt, now)}>
-          {duration(run.minutes)}
+          {run.minutes < 1 ? "< 1 min" : duration(run.minutes)}
         </span>
       ),
     },

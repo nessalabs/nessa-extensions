@@ -1378,11 +1378,9 @@ svg.i {
   stroke-linejoin: round;
 }
 svg.chat {
-  opacity: 0.55;
+  width: 16px;
+  height: 16px;
   flex: none;
-}
-.quiet:hover svg.chat {
-  opacity: 0.8;
 }
 .sr {
   position: absolute;
@@ -2424,6 +2422,9 @@ svg.chat {
   gap: 8px;
   margin-top: 10px;
 }
+.asks-end .quiet {
+  height: 32px;
+}
 .asks-end .sub {
   flex: 1;
 }
@@ -3217,6 +3218,7 @@ svg.chat {
 }
 .planning {
   width: min(680px, 100% - 48px);
+  min-height: 0;
   margin: 20px auto 64px;
 }
 .goaltext {
@@ -3250,6 +3252,9 @@ svg.chat {
 .term .chip.model {
   color: var(--fg);
   font-weight: 400;
+}
+.term .chip[data-unset] {
+  color: var(--ink3);
 }
 .fixed1 {
   font: 400 13px/18px var(--sans);
