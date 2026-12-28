@@ -4221,6 +4221,9 @@ svg.chart:focus-visible {
   gap: 1px;
   margin: 0 0 6px;
 }
+.popped .where:last-child {
+  margin-bottom: 0;
+}
 .popped .where > button {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -4539,6 +4542,12 @@ svg.chart:focus-visible {
   overflow: visible;
   background: var(--pop);
 }
+/* Its menus open past its edge, so it scrolls only where it doesn't fit. */
+@media (max-height: 460px) {
+  .whether:has(.rent) {
+    overflow: auto;
+  }
+}
 .rent {
   display: grid;
   gap: 12px;
@@ -4572,9 +4581,11 @@ svg.chart:focus-visible {
   gap: 8px;
   margin-top: 8px;
 }
-.rent > .end .btn {
+.whether .rent > .end .btn.main,
+.whether .rent > .end .btn {
   height: 32px;
   min-height: 32px;
+  padding: 0 14px;
   font-size: 13px;
 }
 .providers {
@@ -4591,7 +4602,7 @@ svg.chart:focus-visible {
   text-align: left;
 }
 .providers button:hover {
-  background: color-mix(in oklab, var(--fg) 25%, var(--bg));
+  background: color-mix(in oklab, var(--fg) 18%, var(--bg));
 }
 .providers button:disabled {
   opacity: 0.5;

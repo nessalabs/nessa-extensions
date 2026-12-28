@@ -406,6 +406,10 @@ export function RentDialog({
       if (kind === "boat") onClose()
       return
     }
+    // Known from here on, also when what it has can't be looked up.
+    const known = { ...rentals, connected: new Set([...rentals.connected, by]) }
+    setRentals(known)
+    setChoice(at(known, by))
     const found = await onRentals()
     setRentals(found)
     setChoice(at(found, by))
@@ -452,9 +456,11 @@ export function RentDialog({
         ) : (
           <>
             <p className="sub">
-              {kind === "boat"
-                ? "Sign in to Boat to see what it has."
-                : "Choose who to rent it from."}
+              {kind === "gpu"
+                ? "Choose who to rent it from."
+                : rentals.connected.has("boat")
+                  ? "Boat has nothing to rent right now."
+                  : "Sign in to Boat to see what it has."}
             </p>
             <div className="providers">
               {from.map((by) => (
@@ -508,7 +514,13 @@ function Provider({
       <b>{cloudNames[by]}</b>
       <span>{from(first)}</span>
       <em>
-        {rentals.connected.has(by) ? "Choose" : by === "boat" ? "Sign in" : "Connect"}
+        {rentals.connected.has(by)
+          ? first === undefined
+            ? "Nothing free"
+            : "Choose"
+          : by === "boat"
+            ? "Sign in"
+            : "Connect"}
       </em>
     </button>
   )

@@ -311,6 +311,26 @@ describe("the Experiments plugin", () => {
     expect(store.choose).not.toHaveBeenCalled()
   })
 
+  it("keeps Boat signed in when what it has can't be looked up, or is nothing", async () => {
+    const store = storeOf(planned)
+    store.connect.mockResolvedValue(true)
+    store.rentals.mockResolvedValueOnce(machines()).mockRejectedValueOnce(new Error("no"))
+    show(store, "x1")
+    await pressed(/On this computer/)
+    await goTo(/^Boat/)
+    expect(screen.getByRole("alert")).toBeTruthy()
+    expect(screen.getByRole("combobox", { name: "Size" })).toBeTruthy()
+    await pressed("Cancel")
+
+    store.rentals
+      .mockResolvedValueOnce(machines())
+      .mockResolvedValueOnce({ ...machines("boat"), shapes: [] })
+    await pressed(/On this computer/)
+    await goTo(/^Boat/)
+    expect(screen.getByText("Boat has nothing to rent right now.")).toBeTruthy()
+    expect(screen.queryByText(/Sign in/)).toBeNull()
+  })
+
   it("asks who to rent a GPU from, and connects only the one that is picked", async () => {
     const store = storeOf(planned)
     store.rentals.mockResolvedValue(machines())
