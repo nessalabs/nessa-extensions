@@ -332,6 +332,18 @@ try {
     await app
       .getByRole("radio", { name: /computer in the cloud|rented computer|Boat/ })
       .click()
+    await app.getByRole("combobox", { name: "Size" }).waitFor()
+    for (const width of [340, 1100]) {
+      await window.setViewportSize({ width, height: 900 })
+      const values = await app.locator(".rent .line > :last-child").evaluateAll((all) =>
+        all.map((each) => {
+          const { left, width } = each.getBoundingClientRect()
+          return `${Math.round(left)}+${Math.round(width)}`
+        }),
+      )
+      if (values.length !== 3 || new Set(values).size !== 1)
+        throw new Error(`The values are not in one column: ${values.join(", ")}`)
+    }
     await press("Use Boat")
     await app.getByRole("button", { name: /: On a rented computer$/ }).waitFor()
     if (await window.evaluate(() => globalThis.machines.size))
