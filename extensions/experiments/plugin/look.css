@@ -4562,6 +4562,25 @@ svg.chart:focus-visible {
 .rent > .warn {
   margin: 0;
 }
+.rent > .warn {
+  color: var(--fg);
+}
+.told {
+  justify-items: center;
+  text-align: center;
+}
+.told > .open-art {
+  width: 194px;
+  margin: 8px 0 4px;
+  color: var(--ink2);
+}
+.told > .sub {
+  max-width: 34ch;
+  text-wrap: balance;
+}
+.told > .open-art > .open {
+  color: var(--fg);
+}
 .rent > .panel {
   margin: 0;
   padding: 0;

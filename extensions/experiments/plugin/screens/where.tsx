@@ -37,6 +37,7 @@ import {
 import { failureText } from "../store.ts"
 import { duration } from "../words.ts"
 import { Choose } from "./menu.tsx"
+import { OpenArt } from "./open-art.tsx"
 import { Fields, Trouble, useAction } from "./parts.tsx"
 import { Whether } from "./whole.tsx"
 
@@ -384,6 +385,8 @@ export function RentDialog({
     const kept = choiceOf(held, true)
     return kept.kind === kind ? kept : { kind }
   })
+  /** What was chosen, while the person is told what it needs. */
+  const [told, setTold] = useState<Place | undefined>()
   const [asking, setAsking] = useState<Cloud | undefined>()
   const wants = useRef<Cloud>(undefined)
   const picked = pickedOf(choice, rentals, asked?.where === kind ? asked : undefined)
@@ -429,11 +432,39 @@ export function RentDialog({
   const title = kind === "boat" ? "Run on Boat" : "Run on a GPU"
   const from: readonly Cloud[] = kind === "boat" ? ["boat"] : gpuClouds
   const ready = shape !== undefined && rentals.connected.has(shape.cloud)
-  const use = () => {
-    if (place === undefined || !ready || connect.pending) return
-    onChoose(place)
+  const keep = (chosen: Place) => {
+    onChoose(chosen)
     onClose()
   }
+  const use = () => {
+    if (place === undefined || !ready || connect.pending) return
+    if (rentals.endsItself.has(shape.cloud)) keep(place)
+    else setTold(place)
+  }
+  if (told !== undefined)
+    // It is chosen already, so leaving this in any way keeps it.
+    return (
+      <Whether key="told" title="Keep Nessa open" onClose={() => keep(told)}>
+        <div className="rent told">
+          <OpenArt />
+          <h2>Keep Nessa open</h2>
+          <p className="sub">
+            Nessa turns the GPU off when you&apos;re done. While Nessa is closed, asleep
+            or locked, you keep paying.
+          </p>
+          <div className="end">
+            <button
+              type="button"
+              className="btn main"
+              autoFocus
+              onClick={() => keep(told)}
+            >
+              Got it
+            </button>
+          </div>
+        </div>
+      </Whether>
+    )
   return (
     <Whether title={title} onClose={onClose}>
       <Fields className="rent" onEnter={use}>
@@ -561,7 +592,6 @@ function Machine({
   const [explained, setExplained] = useState(false)
   const { cloud } = shape
   const boat = cloud === "boat"
-  const stops = rentals.endsItself.has(cloud)
   const model = picked.model ?? ""
   const sizes = boat ? boatShapes(rentals) : gpuShapes(rentals, cloud, model)
   const cost =
@@ -665,9 +695,7 @@ function Machine({
         {cloud === "modal"
           ? " It adds a little for processor and memory, and may take the machine back early."
           : ""}
-        {stops ? "" : " It keeps running while Nessa is off, asleep or locked."}
       </p>
-      {stops ? null : <p className="warn small">Keep Nessa open, or you keep paying.</p>}
       {picked.missing === undefined ? null : (
         <p className="warn small" role="status">
           {picked.missing}
