@@ -345,7 +345,7 @@ describe("the Experiments plugin", () => {
     store.rentals.mockResolvedValue(machines("lambda"))
     await pressed(/^Lambda/)
     expect(store.connect.mock.lastCall).toEqual(["lambda"])
-    expect(screen.getByText(/Only Nessa stops this machine/)).toBeTruthy()
+    expect(screen.getByText("Keep Nessa open, or you keep paying.")).toBeTruthy()
     choose("GPU", /^H100/)
     type("Hours to rent it for", "2")
     fireEvent.keyDown(screen.getByLabelText("Hours to rent it for"), { key: "Enter" })

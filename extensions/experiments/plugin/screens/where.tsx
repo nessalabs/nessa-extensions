@@ -455,13 +455,13 @@ export function RentDialog({
           />
         ) : (
           <>
-            <p className="sub">
-              {kind === "gpu"
-                ? "Choose who to rent it from."
-                : rentals.connected.has("boat")
+            {kind === "gpu" ? null : (
+              <p className="sub">
+                {rentals.connected.has("boat")
                   ? "Boat has nothing to rent right now."
                   : "Sign in to Boat to see what it has."}
-            </p>
+              </p>
+            )}
             <div className="providers">
               {from.map((by) => (
                 <Provider
@@ -528,19 +528,14 @@ function Provider({
 
 function Line({
   name,
-  note,
   children,
 }: {
   readonly name: string
-  readonly note?: string
   readonly children: ReactNode
 }) {
   return (
     <div className="line">
-      <span className="l">
-        {name}
-        {note === undefined ? null : <small>{note}</small>}
-      </span>
+      <span className="l">{name}</span>
       {children}
     </div>
   )
@@ -566,6 +561,7 @@ function Machine({
   const [explained, setExplained] = useState(false)
   const { cloud } = shape
   const boat = cloud === "boat"
+  const stops = rentals.endsItself.has(cloud)
   const model = picked.model ?? ""
   const sizes = boat ? boatShapes(rentals) : gpuShapes(rentals, cloud, model)
   const cost =
@@ -630,7 +626,7 @@ function Machine({
             />
           </Line>
         ) : null}
-        <Line name="Give it back after" note="Or as soon as the experiment ends">
+        <Line name="Time limit">
           <span className="amount">
             <input
               inputMode="decimal"
@@ -663,21 +659,15 @@ function Machine({
         </Line>
       </div>
       <p id={priceId} className="sub small" hidden={!explained || cost === undefined}>
-        An estimate from public prices
-        {rentals.checkedOn === undefined
-          ? ""
-          : `, checked ${dayWords(rentals.checkedOn)}`}
-        , before taxes. You pay {cloudNames[cloud]}, not Nessa.
+        Estimated from public prices
+        {rentals.checkedOn === undefined ? "" : ` of ${dayWords(rentals.checkedOn)}`},
+        before taxes. {cloudNames[cloud]} bills you.
         {cloud === "modal"
-          ? " Modal adds a little for processor and memory, and may take the machine back early."
+          ? " It adds a little for processor and memory, and may take the machine back early."
           : ""}
+        {stops ? "" : " It keeps running while Nessa is off, asleep or locked."}
       </p>
-      {rentals.endsItself.has(cloud) ? null : (
-        <p className="warn small">
-          Only Nessa stops this machine. While Nessa is off, asleep or locked, it goes on
-          past its time and costs money.
-        </p>
-      )}
+      {stops ? null : <p className="warn small">Keep Nessa open, or you keep paying.</p>}
       {picked.missing === undefined ? null : (
         <p className="warn small" role="status">
           {picked.missing}

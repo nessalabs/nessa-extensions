@@ -4567,14 +4567,41 @@ svg.chart:focus-visible {
   padding: 0;
   background: none;
 }
-.rent .line .choose,
-.rent .line .choose > button .name {
+/* Every value sits in one column, as wide as the next. */
+.rent .line {
+  min-height: 44px;
+  padding: 4px 0;
+}
+.rent .line > .l {
+  flex: 0 0 84px;
+}
+.rent .line > :not(.l) {
+  flex: 1 1 0;
+  min-width: 0;
   max-width: none;
+}
+.rent .choose > button {
+  width: 100%;
+}
+.rent .choose > button .name {
+  overflow: hidden;
+  max-width: none;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .rent .amount,
 .rent .choose > button {
+  padding: 0 10px 0 14px;
   background: var(--soft3);
+}
+.rent .amount input {
+  text-align: left;
+}
+.rent .line > b,
+.rent .cost {
+  margin: 0;
+  padding: 4px 14px;
+  text-align: left;
 }
 .rent > .end {
   justify-content: flex-end;
