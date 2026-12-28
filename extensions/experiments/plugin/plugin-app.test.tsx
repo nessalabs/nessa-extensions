@@ -328,7 +328,8 @@ describe("the Experiments plugin", () => {
     expect(screen.getByText(/Only Nessa stops this machine/)).toBeTruthy()
     choose("GPU", /^H100/)
     type("Hours to rent it for", "2")
-    await pressed("Use this GPU")
+    fireEvent.keyDown(screen.getByLabelText("Hours to rent it for"), { key: "Enter" })
+    await vi.waitFor(() => expect(store.choose).toHaveBeenCalled())
     expect(store.choose.mock.lastCall?.[1].place).toMatchObject({
       cloud: "lambda",
       shape: "h100",

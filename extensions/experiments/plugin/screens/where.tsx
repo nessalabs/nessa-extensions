@@ -37,7 +37,7 @@ import {
 import { failureText } from "../store.ts"
 import { duration } from "../words.ts"
 import { Choose } from "./menu.tsx"
-import { Trouble, useAction } from "./parts.tsx"
+import { Fields, Trouble, useAction } from "./parts.tsx"
 import { Whether } from "./whole.tsx"
 
 type Kind = Suggestion["where"]
@@ -425,17 +425,14 @@ export function RentDialog({
   const title = kind === "boat" ? "Run on Boat" : "Run on a GPU"
   const from: readonly Cloud[] = kind === "boat" ? ["boat"] : gpuClouds
   const ready = shape !== undefined && rentals.connected.has(shape.cloud)
+  const use = () => {
+    if (place === undefined || !ready || connect.pending) return
+    onChoose(place)
+    onClose()
+  }
   return (
     <Whether title={title} onClose={onClose}>
-      <form
-        className="rent"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (place === undefined || connect.pending) return
-          onChoose(place)
-          onClose()
-        }}
-      >
+      <Fields className="rent" onEnter={use}>
         <h2>{title}</h2>
         {connect.pending ? (
           <p className="sub" role="status">
@@ -479,12 +476,17 @@ export function RentDialog({
             Cancel
           </button>
           {ready && !connect.pending ? (
-            <button type="submit" className="btn main" disabled={place === undefined}>
+            <button
+              type="button"
+              className="btn main"
+              disabled={place === undefined}
+              onClick={use}
+            >
               {kind === "boat" ? "Use Boat" : "Use this GPU"}
             </button>
           ) : null}
         </div>
-      </form>
+      </Fields>
     </Whether>
   )
 }

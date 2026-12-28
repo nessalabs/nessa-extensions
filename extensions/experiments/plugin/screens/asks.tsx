@@ -5,7 +5,7 @@ import type { Question } from "../notebook.ts"
 import { failureText, type Answer } from "../store.ts"
 import { Folder } from "./choices.tsx"
 import { Choose } from "./menu.tsx"
-import { Face, Trouble, useAction } from "./parts.tsx"
+import { Face, Fields, Trouble, useAction } from "./parts.tsx"
 
 /** What is told for a question that is left to whoever asked it. */
 const left = "You decide."
@@ -110,6 +110,9 @@ function AskFolder({
     const folder = await onFolder(question.text)
     if (folder !== undefined) onSay({ folder })
   })
+  const answer = () => {
+    if (link !== undefined && link.trim() !== "" && !pending) onSay({ own: link })
+  }
   return (
     <section className="placeask" aria-label={question.text}>
       <Face name={by} leads={leads} size={24} />
@@ -141,13 +144,7 @@ function AskFolder({
             </button>
           </div>
         ) : (
-          <form
-            className="ways"
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (link.trim() !== "" && !pending) onSay({ own: link })
-            }}
-          >
+          <Fields className="ways" onEnter={answer}>
             <input
               className="field"
               autoFocus
@@ -161,13 +158,14 @@ function AskFolder({
               Back
             </button>
             <button
-              type="submit"
+              type="button"
               className="btn main"
               disabled={link.trim() === "" || pending}
+              onClick={answer}
             >
               Answer
             </button>
-          </form>
+          </Fields>
         )}
       </div>
     </section>

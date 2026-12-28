@@ -7,7 +7,7 @@ import { leadOf, startsWith, type Settings } from "../settings.ts"
 import type { NewExperiment } from "../store.ts"
 import { Art } from "./art.tsx"
 import { Folder, Helpers, Model, Stops, Where, type PickModel } from "./choices.tsx"
-import { Back, Icon, Trouble, useAction } from "./parts.tsx"
+import { Back, Fields, Icon, Trouble, useAction } from "./parts.tsx"
 import { Pop } from "./pop.tsx"
 import type { Connect } from "./where.tsx"
 
@@ -203,13 +203,7 @@ export function NewScreen({
               icon="guard"
             >
               {(close) => (
-                <form
-                  className="keepform"
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    close()
-                  }}
-                >
+                <Fields className="keepform" onEnter={close}>
                   <p className="sub">A change that makes this worse is not kept.</p>
                   <input
                     autoFocus
@@ -220,7 +214,7 @@ export function NewScreen({
                     value={keep}
                     onChange={(event) => setKeep(event.target.value)}
                   />
-                </form>
+                </Fields>
               )}
             </Pop>
             <span className="gap" />

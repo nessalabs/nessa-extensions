@@ -3,7 +3,7 @@
  *
  * Node 24, after pnpm build. Drives the built plugin page in a frame sandboxed as Nessa's is: a goal on the
  * empty page, the folder its lead asks for, its plan as a document, choices whose panels close when pressed
- * again, a machine rented and given back, a run it kept, a record repaired, a piece drawn in its own frame,
+ * again, Boat signed in to and then chosen, its machine rented and given back, a run it kept, a record repaired, a piece drawn in its own frame,
  * stopping, the settings, and deleting it from the list. Each place opens in a tab of its own, which the host
  * here plays with a new frame. It answers from memory and plays the agent, and the page is given a stand-in
  * for Nessa's client; neither is Nessa's rules. Both engines run unless one is named, and a missing one fails
@@ -126,9 +126,10 @@ function host({ html, examples, client }) {
   const machines = new Set()
   window.machines = machines
   const running = { ready: true, machines: [{ state: "running" }] }
+  let signedIn = false
   const answers = {
     "compute.accounts": () => ({
-      items: [{ cloud: "boat", connected: true, endsMachinesItself: true }],
+      items: [{ cloud: "boat", connected: signedIn, endsMachinesItself: true }],
     }),
     "compute.prices": () => ({
       checkedOn: "2026-01-05",
@@ -195,6 +196,7 @@ function host({ html, examples, client }) {
   window.turns = turns
   let frame
   const picked = {
+    account: { service: "boat" },
     folder: { machine: "m", machineName: "This Mac", path: "/code/app" },
     model: {
       provider: "p",
@@ -232,8 +234,10 @@ function host({ html, examples, client }) {
       window.opened = data.params
       say({ id: data.id, result: {} })
     }
-    if (data.method === "nessa/pick")
+    if (data.method === "nessa/pick") {
+      if (data.params.kind === "account") signedIn = true
       say({ id: data.id, result: picked[data.params.kind] })
+    }
     if (data.method === "nessa/tab") {
       say({ id: data.id, result: {} })
       if (data.params.kind === "view") show(data.params.at)
@@ -328,7 +332,8 @@ try {
     await app
       .getByRole("radio", { name: /computer in the cloud|rented computer|Boat/ })
       .click()
-    await app.getByRole("button", { name: /: On a rented computer$/ }).click()
+    await press("Use Boat")
+    await app.getByRole("button", { name: /: On a rented computer$/ }).waitFor()
     if (await window.evaluate(() => globalThis.machines.size))
       throw new Error("A machine was rented before the plan was approved.")
     await press("Rent and start")
