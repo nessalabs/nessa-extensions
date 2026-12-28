@@ -4602,7 +4602,7 @@ svg.chart:focus-visible {
   text-align: left;
 }
 .providers button:hover {
-  background: color-mix(in oklab, var(--fg) 18%, var(--bg));
+  background: color-mix(in oklab, var(--fg) 6%, var(--soft3));
 }
 .providers button:disabled {
   opacity: 0.5;
