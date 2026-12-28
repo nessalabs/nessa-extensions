@@ -445,13 +445,10 @@ export function RentDialog({
     // It is chosen already, so leaving this in any way keeps it.
     return (
       <Whether key="told" title="Keep Nessa open" onClose={() => keep(told)}>
-        <div className="rent told">
+        <div className="rent keepopen">
           <OpenArt />
           <h2>Keep Nessa open</h2>
-          <p className="sub">
-            Nessa turns the GPU off when you&apos;re done. While Nessa is closed, asleep
-            or locked, you keep paying.
-          </p>
+          <p className="sub">If it&apos;s closed or asleep, you keep paying.</p>
           <div className="end">
             <button
               type="button"
@@ -695,6 +692,9 @@ function Machine({
         {cloud === "modal"
           ? " It adds a little for processor and memory, and may take the machine back early."
           : ""}
+        {rentals.endsItself.has(cloud)
+          ? ""
+          : " It can't be ended while Nessa is off, asleep or locked."}
       </p>
       {picked.missing === undefined ? null : (
         <p className="warn small" role="status">
