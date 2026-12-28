@@ -4565,20 +4565,20 @@ svg.chart:focus-visible {
 .rent > .warn {
   color: var(--fg);
 }
-.told {
+.keepopen {
   justify-items: center;
   text-align: center;
 }
-.told > .open-art {
+.keepopen > .open-art {
   width: 194px;
   margin: 8px 0 4px;
   color: var(--ink2);
 }
-.told > .sub {
+.keepopen > .sub {
   max-width: 34ch;
   text-wrap: balance;
 }
-.told > .open-art > .open {
+.keepopen > .open-art > .open {
   color: var(--fg);
 }
 .rent > .panel {
@@ -4611,7 +4611,7 @@ svg.chart:focus-visible {
 .rent .amount,
 .rent .choose > button {
   padding: 0 10px 0 14px;
-  background: var(--soft3);
+  background: color-mix(in oklab, var(--fg) 5%, var(--pop));
 }
 .rent .amount input {
   text-align: left;
@@ -4619,6 +4619,7 @@ svg.chart:focus-visible {
 .rent .line > b,
 .rent .cost {
   margin: 0;
+  min-height: 36px;
   padding: 4px 14px;
   text-align: left;
 }
@@ -4644,11 +4645,11 @@ svg.chart:focus-visible {
   gap: 0 12px;
   padding: 12px 16px;
   border-radius: 12px;
-  background: var(--soft3);
+  background: color-mix(in oklab, var(--fg) 5%, var(--pop));
   text-align: left;
 }
 .providers button:hover {
-  background: color-mix(in oklab, var(--fg) 6%, var(--soft3));
+  background: color-mix(in oklab, var(--fg) 9%, var(--pop));
 }
 .providers button:disabled {
   opacity: 0.5;
@@ -4667,4 +4668,14 @@ svg.chart:focus-visible {
   font-style: normal;
   font-size: 13px;
   font-weight: 500;
+}
+.rent .choose > button:hover,
+.rent .choose > [aria-expanded="true"],
+.rent .cost:hover,
+.rent .cost[aria-expanded="true"],
+.rent .btn.soft:hover {
+  background: color-mix(in oklab, var(--fg) 9%, var(--pop));
+}
+.rent .btn.soft {
+  background: color-mix(in oklab, var(--fg) 5%, var(--pop));
 }
