@@ -59,6 +59,7 @@ import {
   isLive,
   isOwed,
   noRentals,
+  cloudNames,
   rentalsOf,
   type Cloud,
   type Machine,
@@ -197,6 +198,8 @@ export interface Store {
   choose(entry: Entry, choices: Choices): Promise<void>
   /** What can be rented, and for how much. */
   rentals(): Promise<Rentals>
+  /** Has Nessa sign the person in to a provider; whether that is connected now. */
+  connect(by: Cloud): Promise<boolean>
   /** Asks once more for a plan that was not written. */
   plan(entry: Entry): Promise<void>
   /** Gives the machine back before its time. */
@@ -1528,6 +1531,18 @@ export function experimentStore(nessa: Nessa, timing: Timing): Store {
         model: picked.modelId,
         modelName: picked.name,
         ...(picked.level === undefined ? {} : { effort: picked.level }),
+      }
+    },
+    connect: async (by) => {
+      try {
+        return (await inWords(nessa.pick({ kind: "account", service: by }))) !== null
+      } catch (cause) {
+        // A Nessa from before it could do this here.
+        if (refusedWith(cause, new Set(["invalid_request"])))
+          throw new Failed(
+            `Connect ${cloudNames[by]} in Nessa's Settings, under Accounts, then try again.`,
+          )
+        throw cause
       }
     },
     openTab: async (at, title) => {

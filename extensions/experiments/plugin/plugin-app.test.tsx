@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { examples } from "./brief.ts"
 import { followTheme } from "./theme.ts"
-import { noRentals } from "./machines.ts"
+import { noRentals, type Cloud, type Rentals } from "./machines.ts"
 import { root, type About } from "./notebook.ts"
 import { PluginApp } from "./plugin-app.tsx"
 import { Failed, type Shown, type Store } from "./store.ts"
@@ -63,6 +63,7 @@ function storeOf(
     openTab: vi.fn<Store["openTab"]>(async () => false),
     moveTo: vi.fn<Store["moveTo"]>(nothing),
     rentals: vi.fn<Store["rentals"]>(async () => noRentals),
+    connect: vi.fn<Store["connect"]>(async () => true),
     giveBack: vi.fn<Store["giveBack"]>(nothing),
     plan: vi.fn<Store["plan"]>(nothing),
     answer: vi.fn<Store["answer"]>(nothing),
@@ -93,7 +94,7 @@ const pressed = async (name: string | RegExp) => {
 const open = () => pressed(/^Raise the pass rate/)
 const type = (name: string | RegExp, value: string) =>
   fireEvent.change(screen.getByLabelText(name), { target: { value } })
-const choose = (menu: string | RegExp, option: string) => {
+const choose = (menu: string | RegExp, option: string | RegExp) => {
   fireEvent.click(screen.getByRole("combobox", { name: menu }))
   fireEvent.click(screen.getByRole("option", { name: option }))
 }
@@ -246,35 +247,116 @@ describe("the Experiments plugin", () => {
     expect(screen.getByText(/Run 1 is better than run 2/)).toBeTruthy()
   })
 
+  const machines = (...connected: Cloud[]): Rentals => ({
+    allowed: true,
+    connected: new Set(connected),
+    endsItself: new Set<Cloud>(["boat", "modal"]),
+    checkedOn: "2026-12-23",
+    shapes: [
+      { ...shape, cloud: "boat", shape: "default", cpus: 4, rate: 0.05 },
+      { ...shape, cloud: "modal", shape: "A10x1", gpu: "A10", gpus: 1, rate: 1.1 },
+      { ...shape, cloud: "lambda", shape: "a10", gpu: "A10", gpus: 1, rate: 0.9 },
+      { ...shape, cloud: "lambda", shape: "h100", gpu: "H100", gpus: 1, rate: 3 },
+    ],
+  })
+  const goTo = async (name: RegExp) => {
+    fireEvent.click(screen.getByRole("radio", { name }))
+    await act(async () => undefined)
+  }
+
   it("offers to rent what the lead suggests, and rents nothing unasked", async () => {
     const place = { where: "boat", size: "default", hours: 10, why: "It is long." }
     const store = storeOf({ ...planned, place })
-    store.rentals.mockResolvedValue({
-      allowed: true,
-      connected: new Set(["boat"]),
-      endsItself: new Set(["boat", "modal"]),
-      checkedOn: "2026-12-23",
-      shapes: [
-        { ...shape, cloud: "boat", shape: "default", cpus: 4, rate: 0.05 },
-        { ...shape, cloud: "modal", shape: "A10x1", gpu: "A10", gpus: 1, rate: 1.1 },
-      ],
-    })
+    store.rentals.mockResolvedValue(machines("boat"))
     show(store, "x1")
     expect(screen.getByText(/The lead suggests a rented computer/)).toBeTruthy()
     await pressed(/On this computer/)
-    const panel = screen.getByRole("dialog", { name: "Where it runs" })
-    const kind = (name: RegExp) => within(panel).getByRole("radio", { name })
-    expect(kind(/This computer/).getAttribute("aria-checked")).toBe("true")
-    fireEvent.click(kind(/GPU/))
-    expect(within(panel).getByText(/Connect Modal first/)).toBeTruthy()
-    fireEvent.click(kind(/Boat|computer in the cloud|rented computer/i))
-    await pressed(/On a rented computer/)
+    const here = screen.getByRole("radio", { name: /This computer/ })
+    expect(here.getAttribute("aria-checked")).toBe("true")
+    await goTo(/^Boat/)
+    expect(screen.queryByRole("radio")).toBeNull()
+    expect(screen.getByRole("dialog", { name: "Run on Boat" })).toBeTruthy()
+    expect(store.connect).not.toHaveBeenCalled()
+    expect(store.choose).not.toHaveBeenCalled()
+    await pressed("Use Boat")
+    expect(screen.queryByRole("dialog")).toBeNull()
     expect(store.choose.mock.lastCall?.[1].place).toMatchObject({
       cloud: "boat",
       shape: "default",
       hours: 10,
     })
     expect(store.approve).not.toHaveBeenCalled()
+  })
+
+  it("signs in to Boat before it shows what Boat has", async () => {
+    const store = storeOf(planned)
+    store.rentals.mockResolvedValue(machines())
+    let signedIn: (connected: boolean) => void = () => undefined
+    store.connect.mockImplementation(() => new Promise((resolve) => (signedIn = resolve)))
+    show(store, "x1")
+    await pressed(/On this computer/)
+    await goTo(/^Boat/)
+    expect(store.connect.mock.calls).toEqual([["boat"]])
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await act(async () => signedIn(false))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(store.choose).not.toHaveBeenCalled()
+
+    await pressed(/On this computer/)
+    await goTo(/^Boat/)
+    store.rentals.mockResolvedValue(machines("boat"))
+    await act(async () => signedIn(true))
+    expect(screen.getByRole("combobox", { name: "Size" })).toBeTruthy()
+    await pressed("Cancel")
+    expect(store.choose).not.toHaveBeenCalled()
+  })
+
+  it("asks who to rent a GPU from, and connects only the one that is picked", async () => {
+    const store = storeOf(planned)
+    store.rentals.mockResolvedValue(machines())
+    show(store, "x1")
+    await pressed(/On this computer/)
+    await goTo(/^A GPU/)
+    expect(store.connect).not.toHaveBeenCalled()
+    expect(screen.queryByRole("combobox")).toBeNull()
+    store.connect.mockRejectedValueOnce(new Error("no"))
+    await pressed(/^Lambda/)
+    expect(screen.getByRole("alert")).toBeTruthy()
+    store.rentals.mockResolvedValue(machines("lambda"))
+    await pressed(/^Lambda/)
+    expect(store.connect.mock.lastCall).toEqual(["lambda"])
+    expect(screen.getByText(/Only Nessa stops this machine/)).toBeTruthy()
+    choose("GPU", /^H100/)
+    type("Hours to rent it for", "2")
+    await pressed("Use this GPU")
+    expect(store.choose.mock.lastCall?.[1].place).toMatchObject({
+      cloud: "lambda",
+      shape: "h100",
+      hours: 2,
+    })
+  })
+
+  it("keeps the GPU when another provider is connected for it", async () => {
+    const store = storeOf(planned)
+    store.rentals.mockResolvedValue(machines("lambda"))
+    show(store, "x1")
+    await pressed(/On this computer/)
+    await goTo(/^A GPU/)
+    store.connect.mockResolvedValueOnce(false)
+    choose("Rented from", /^Modal/)
+    await act(async () => undefined)
+    expect(screen.getByRole("combobox", { name: "Rented from" }).textContent).toContain(
+      "Lambda",
+    )
+    store.rentals.mockResolvedValue(machines("lambda", "modal"))
+    choose("Rented from", /^Modal/)
+    await act(async () => undefined)
+    expect(screen.getByRole("combobox", { name: "GPU" }).textContent).toContain("A10")
+    await pressed("Use this GPU")
+    expect(store.choose.mock.lastCall?.[1].place).toMatchObject({
+      cloud: "modal",
+      shape: "A10x1",
+    })
   })
 
   it("is finished only once its agents were stopped", () => {
@@ -654,7 +736,7 @@ describe("the Experiments plugin", () => {
     show(store, "x1")
     await pressed("Where it runs: On a rented computer")
     expect(screen.queryByText(/It runs on this computer/)).toBeNull()
-    await pressed("Use this computer")
+    press("Use this computer")
     await pressed("Start experiment")
     expect(store.choose.mock.lastCall?.[1]).toEqual({ place: null })
     expect(store.approve.mock.lastCall?.[1].place).toBeUndefined()

@@ -138,6 +138,11 @@ export interface Nessa {
     readonly kind: "model"
     readonly value?: Pick<PickedModel, "provider" | "modelId" | "level">
   }): Promise<PickedModel | null>
+  /** Signs in to a provider or takes its key, in Nessa's own dialog: the page never sees it. */
+  pick(what: {
+    readonly kind: "account"
+    readonly service: "boat" | "modal" | "lambda"
+  }): Promise<{ readonly service: string } | null>
   open(what: { readonly kind: "session"; readonly sessionId: string }): Promise<unknown>
 }
 

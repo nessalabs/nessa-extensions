@@ -155,6 +155,7 @@ export function PluginApp({
     onModel: store.pickModel,
     onFolder: store.pickFolder,
     onRentals: store.rentals,
+    onConnect: store.connect,
   }
   const create = async (made: NewExperiment, id: string) => {
     const from = place
@@ -224,6 +225,7 @@ export function PluginApp({
                 model: store.pickModel,
                 folder: store.pickFolder,
                 rentals: store.rentals,
+                connect: store.connect,
                 plan: () => store.plan(entry),
                 answer: (answers) => store.answer(latest(entry), answers),
                 changePlan: (text) => store.changePlan(entry, text),

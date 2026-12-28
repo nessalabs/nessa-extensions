@@ -19,7 +19,7 @@ import { counted, listOf } from "../view.ts"
 import { StopsForm, stopsAt } from "./limits.tsx"
 import { Icon, Trouble, useAction } from "./parts.tsx"
 import { Pop } from "./pop.tsx"
-import { choiceOf, pickedOf, useRentals, WherePicker } from "./where.tsx"
+import { Places, RentDialog, useRentals, type Connect, type Rented } from "./where.tsx"
 
 export type PickModel = (held: Runner) => Promise<Runner | undefined>
 
@@ -193,71 +193,79 @@ export const placeName = (place: Place | undefined) =>
       ? "On a rented computer"
       : "On a rented GPU"
 
-function WherePanel({
+function PlacesPanel({
+  onRentals,
+  ...rest
+}: Omit<Parameters<typeof Places>[0], "looked"> & {
+  readonly onRentals: () => Promise<Rentals>
+}) {
+  return <Places looked={useRentals(onRentals)} {...rest} />
+}
+
+export function Where({
   value,
   asked,
   reading,
+  icon = false,
   onRentals,
+  onConnect,
   onChange,
+  onClose,
 }: {
   readonly value: Place | undefined
   readonly asked: Suggestion | undefined
   readonly reading: boolean
-  readonly onRentals: () => Promise<Rentals>
-  readonly onChange: (value: Place | undefined) => void
-}) {
-  const looked = useRentals(onRentals)
-  const [choice, setChoice] = useState(() => choiceOf(value, true))
-  const { rentals } = looked
-  const picked = rentals === undefined ? undefined : pickedOf(choice, rentals, asked)
-  return (
-    <>
-      <WherePicker
-        looked={looked}
-        choice={choice}
-        picked={picked}
-        asked={asked}
-        reading={reading}
-        held={value}
-        onHere={() => {
-          setChoice({ kind: "here" })
-          onChange(undefined)
-        }}
-        onChange={(next) => {
-          setChoice(next)
-          if (rentals === undefined) return
-          const { kind, place } = pickedOf(next, rentals, asked)
-          // What can't be rented is not kept: it stays where it was.
-          if (kind === "here" || place !== undefined) onChange(place)
-        }}
-      />
-      {picked?.missing === undefined ? null : (
-        <p className="warn small" role="status">
-          {picked.missing}
-        </p>
-      )}
-    </>
-  )
-}
-
-export function Where({
-  icon = false,
-  onClose,
-  ...rest
-}: Parameters<typeof WherePanel>[0] & {
   readonly icon?: boolean
+  readonly onRentals: () => Promise<Rentals>
+  readonly onConnect: Connect
+  readonly onChange: (value: Place | undefined) => void
   readonly onClose?: () => void
 }) {
+  const [renting, setRenting] = useState<
+    { readonly kind: Rented; readonly rentals: Rentals } | undefined
+  >()
   return (
-    <Pop
-      label="Where it runs"
-      text={placeName(rest.value)}
-      width={360}
-      {...(icon ? { icon: rest.value === undefined ? "computer" : "cloud" } : {})}
-      {...(onClose === undefined ? {} : { onClose })}
-    >
-      {() => <WherePanel {...rest} />}
-    </Pop>
+    <>
+      <Pop
+        label="Where it runs"
+        text={placeName(value)}
+        width={360}
+        {...(icon ? { icon: value === undefined ? "computer" : "cloud" } : {})}
+        {...(onClose === undefined ? {} : { onClose })}
+      >
+        {(close) => (
+          <PlacesPanel
+            asked={asked}
+            reading={reading}
+            held={value}
+            onRentals={onRentals}
+            onHere={() => {
+              onChange(undefined)
+              close()
+            }}
+            onRent={(kind, rentals) => {
+              close()
+              setRenting({ kind, rentals })
+            }}
+          />
+        )}
+      </Pop>
+      {renting === undefined ? null : (
+        <RentDialog
+          kind={renting.kind}
+          start={renting.rentals}
+          held={value}
+          asked={asked}
+          onRentals={onRentals}
+          onConnect={onConnect}
+          onChoose={(place) => {
+            onChange(place)
+            onClose?.()
+          }}
+          onClose={() => setRenting(undefined)}
+        />
+      )}
+    </>
   )
 }
 

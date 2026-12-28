@@ -4532,3 +4532,82 @@ svg.chart:focus-visible {
   width: auto;
   white-space: nowrap;
 }
+
+/* Renting a machine, in a dialog of its own. */
+.whether:has(.rent) {
+  width: min(440px, calc(100vw - 32px));
+  overflow: visible;
+  background: var(--pop);
+}
+.rent {
+  display: grid;
+  gap: 12px;
+  padding: 24px;
+}
+.rent > h2 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.rent > .sub,
+.rent > .warn {
+  margin: 0;
+}
+.rent > .panel {
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+.rent .line .choose,
+.rent .line .choose > button .name {
+  max-width: none;
+  white-space: nowrap;
+}
+.rent .amount,
+.rent .choose > button {
+  background: var(--soft3);
+}
+.rent > .end {
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.rent > .end .btn {
+  height: 32px;
+  min-height: 32px;
+  font-size: 13px;
+}
+.providers {
+  display: grid;
+  gap: 8px;
+}
+.providers button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--soft3);
+  text-align: left;
+}
+.providers button:hover {
+  background: color-mix(in oklab, var(--fg) 25%, var(--bg));
+}
+.providers button:disabled {
+  opacity: 0.5;
+}
+.providers b {
+  font-weight: 500;
+}
+.providers span {
+  grid-column: 1;
+  font-size: 13px;
+  color: var(--ink2);
+}
+.providers em {
+  grid-area: 1 / 2 / 3 / 3;
+  align-self: center;
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 500;
+}
