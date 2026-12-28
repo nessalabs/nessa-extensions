@@ -694,7 +694,7 @@ function Machine({
           : ""}
         {rentals.endsItself.has(cloud)
           ? ""
-          : " Nessa can't end it while Nessa is off, asleep or locked."}
+          : " It can't be ended while Nessa is off, asleep or locked."}
       </p>
       {picked.missing === undefined ? null : (
         <p className="warn small" role="status">

@@ -51,11 +51,17 @@ function seen(corners: readonly Spot[], face: readonly Spot[]): boolean {
 /** A flat piece: the face that is seen in full, and how far it reaches behind that. */
 function Piece({ face, back }: { readonly face: readonly Spot[]; readonly back: Spot }) {
   const behind = ([x, y, z]: Spot): Spot => [x + back[0], y + back[1], z + back[2]]
-  const sides = face.flatMap((from, index) => {
-    const next = face[(index + 1) % face.length] ?? from
-    const corners = [from, next, behind(next), behind(from)]
-    return seen(corners, face) ? [corners] : []
-  })
+  const after = (index: number) => face[(index + 1) % face.length] ?? back
+  const shown = face.map((from, index) =>
+    seen([from, after(index), behind(after(index)), behind(from)], face),
+  )
+  // The sides that are seen follow one another, so together they are one outline.
+  const first = shown.findIndex((each, index) => each && !shown.at(index - 1))
+  const edge = [...face.slice(first), ...face.slice(0, first)].slice(
+    0,
+    shown.filter(Boolean).length + 1,
+  )
+  const side = path([...edge, ...edge.map(behind).reverse()])
   const ink = {
     fill: "currentColor",
     stroke: "currentColor",
@@ -65,16 +71,8 @@ function Piece({ face, back }: { readonly face: readonly Spot[]; readonly back: 
   } as const
   return (
     <>
-      {/* The outline of all sides, drawn first, so that only its outer half stays. */}
-      {sides.map((corners, index) => (
-        <polygon key={index} points={path(corners)} {...ink} />
-      ))}
-      {sides.map((corners, index) => (
-        <g key={index}>
-          <polygon points={path(corners)} fill="var(--pop)" />
-          <polygon points={path(corners)} fill="currentColor" fillOpacity={0.12} />
-        </g>
-      ))}
+      <polygon points={side} fill="var(--pop)" />
+      <polygon points={side} {...ink} fillOpacity={0.12} />
       <polygon points={path(face)} fill="var(--pop)" />
       <polygon points={path(face)} {...ink} fillOpacity={0.2} />
     </>

@@ -4671,6 +4671,7 @@ svg.chart:focus-visible {
 }
 .rent .choose > button:hover,
 .rent .choose > [aria-expanded="true"],
+.rent .amount:focus-within,
 .rent .cost:hover,
 .rent .cost[aria-expanded="true"],
 .rent .btn.soft:hover {
