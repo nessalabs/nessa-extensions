@@ -345,11 +345,16 @@ describe("the Experiments plugin", () => {
     store.rentals.mockResolvedValue(machines("lambda"))
     await pressed(/^Lambda/)
     expect(store.connect.mock.lastCall).toEqual(["lambda"])
-    expect(screen.getByText(/Only Nessa stops this machine/)).toBeTruthy()
     choose("GPU", /^H100/)
     type("Hours to rent it for", "2")
     fireEvent.keyDown(screen.getByLabelText("Hours to rent it for"), { key: "Enter" })
+    // Closing what it is told keeps the GPU, which was chosen before.
+    fireEvent(
+      screen.getByRole("dialog", { name: "Keep Nessa open" }),
+      new Event("cancel", { cancelable: true }),
+    )
     await vi.waitFor(() => expect(store.choose).toHaveBeenCalled())
+    expect(screen.queryByRole("dialog", { name: "Keep Nessa open" })).toBeNull()
     expect(store.choose.mock.lastCall?.[1].place).toMatchObject({
       cloud: "lambda",
       shape: "h100",

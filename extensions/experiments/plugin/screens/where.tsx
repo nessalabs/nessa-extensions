@@ -37,6 +37,7 @@ import {
 import { failureText } from "../store.ts"
 import { duration } from "../words.ts"
 import { Choose } from "./menu.tsx"
+import { OpenArt } from "./open-art.tsx"
 import { Fields, Trouble, useAction } from "./parts.tsx"
 import { Whether } from "./whole.tsx"
 
@@ -384,6 +385,8 @@ export function RentDialog({
     const kept = choiceOf(held, true)
     return kept.kind === kind ? kept : { kind }
   })
+  /** What was chosen, while the person is told what it needs. */
+  const [told, setTold] = useState<Place | undefined>()
   const [asking, setAsking] = useState<Cloud | undefined>()
   const wants = useRef<Cloud>(undefined)
   const picked = pickedOf(choice, rentals, asked?.where === kind ? asked : undefined)
@@ -429,11 +432,39 @@ export function RentDialog({
   const title = kind === "boat" ? "Run on Boat" : "Run on a GPU"
   const from: readonly Cloud[] = kind === "boat" ? ["boat"] : gpuClouds
   const ready = shape !== undefined && rentals.connected.has(shape.cloud)
-  const use = () => {
-    if (place === undefined || !ready || connect.pending) return
-    onChoose(place)
+  const keep = (chosen: Place) => {
+    onChoose(chosen)
     onClose()
   }
+  const use = () => {
+    if (place === undefined || !ready || connect.pending) return
+    if (rentals.endsItself.has(shape.cloud)) keep(place)
+    else setTold(place)
+  }
+  if (told !== undefined)
+    // It is chosen already, so leaving this in any way keeps it.
+    return (
+      <Whether key="told" title="Keep Nessa open" onClose={() => keep(told)}>
+        <div className="rent told">
+          <OpenArt />
+          <h2>Keep Nessa open</h2>
+          <p className="sub">
+            Nessa turns the GPU off when you&apos;re done. While Nessa is closed, asleep
+            or locked, you keep paying.
+          </p>
+          <div className="end">
+            <button
+              type="button"
+              className="btn main"
+              autoFocus
+              onClick={() => keep(told)}
+            >
+              Got it
+            </button>
+          </div>
+        </div>
+      </Whether>
+    )
   return (
     <Whether title={title} onClose={onClose}>
       <Fields className="rent" onEnter={use}>
@@ -455,13 +486,13 @@ export function RentDialog({
           />
         ) : (
           <>
-            <p className="sub">
-              {kind === "gpu"
-                ? "Choose who to rent it from."
-                : rentals.connected.has("boat")
+            {kind === "gpu" ? null : (
+              <p className="sub">
+                {rentals.connected.has("boat")
                   ? "Boat has nothing to rent right now."
                   : "Sign in to Boat to see what it has."}
-            </p>
+              </p>
+            )}
             <div className="providers">
               {from.map((by) => (
                 <Provider
@@ -528,19 +559,14 @@ function Provider({
 
 function Line({
   name,
-  note,
   children,
 }: {
   readonly name: string
-  readonly note?: string
   readonly children: ReactNode
 }) {
   return (
     <div className="line">
-      <span className="l">
-        {name}
-        {note === undefined ? null : <small>{note}</small>}
-      </span>
+      <span className="l">{name}</span>
       {children}
     </div>
   )
@@ -630,7 +656,7 @@ function Machine({
             />
           </Line>
         ) : null}
-        <Line name="Give it back after" note="Or as soon as the experiment ends">
+        <Line name="Time limit">
           <span className="amount">
             <input
               inputMode="decimal"
@@ -663,21 +689,13 @@ function Machine({
         </Line>
       </div>
       <p id={priceId} className="sub small" hidden={!explained || cost === undefined}>
-        An estimate from public prices
-        {rentals.checkedOn === undefined
-          ? ""
-          : `, checked ${dayWords(rentals.checkedOn)}`}
-        , before taxes. You pay {cloudNames[cloud]}, not Nessa.
+        Estimated from public prices
+        {rentals.checkedOn === undefined ? "" : ` of ${dayWords(rentals.checkedOn)}`},
+        before taxes. {cloudNames[cloud]} bills you.
         {cloud === "modal"
-          ? " Modal adds a little for processor and memory, and may take the machine back early."
+          ? " It adds a little for processor and memory, and may take the machine back early."
           : ""}
       </p>
-      {rentals.endsItself.has(cloud) ? null : (
-        <p className="warn small">
-          Only Nessa stops this machine. While Nessa is off, asleep or locked, it goes on
-          past its time and costs money.
-        </p>
-      )}
       {picked.missing === undefined ? null : (
         <p className="warn small" role="status">
           {picked.missing}
