@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   costSoFar,
   gpuModels,
+  gpuModelsAt,
   gpuShapes,
   modelOf,
   pick,
@@ -174,4 +175,26 @@ it("counts what a machine cost up to when it stopped, with those before it", () 
   expect(costSoFar(held, 1_800_000)).toBe(2)
   expect(costSoFar(held, 99_000_000)).toBe(5)
   expect(costSoFar({ ...held, stopped: 3_600_000 }, 99_000_000)).toBe(3)
+})
+
+it("lists what one provider has by its own prices", () => {
+  const of = (cloud: Cloud, gpu: string, microsPerHour: number) => ({
+    cloud,
+    shape: gpu,
+    gpu,
+    gpus: 1,
+    microsPerHour,
+  })
+  const rentals = rentalsOf(
+    accounts,
+    {
+      items: [
+        of("lambda", "A10", 100_000),
+        of("modal", "L4", 1_000_000),
+        of("modal", "A10", 5_000_000),
+      ],
+    },
+    new Map(),
+  )
+  expect(gpuModelsAt(rentals, "modal")).toEqual(["L4", "A10"])
 })

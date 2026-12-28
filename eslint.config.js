@@ -69,6 +69,10 @@ export default tseslint.config(
             "ImportExpression > TemplateLiteral.source[quasis.0.value.raw=/^data:/i]",
           message: "A data: import is code the boundary guard cannot place.",
         },
+        {
+          selector: "JSXOpeningElement[name.name='form']",
+          message: "Nessa's frame has no allow-forms, so a form never submits.",
+        },
       ],
     },
   },

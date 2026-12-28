@@ -251,6 +251,9 @@ changed or measured before the plan is approved.
 - **Where it runs.** The lead suggests this computer, a machine on Boat or a GPU,
   and the person decides. Prices come from Nessa's public price list, or from a
   connected account's own offers, and every sum is an estimate, marked `*`.
+  The menu lists the places only. Boat and a GPU go on in a dialog, where Nessa
+  connects the account first (`nessa.pick({ kind: "account" })`, so no key passes
+  through the page), then the machine and its hours are chosen (`screens/where.tsx`).
   Without the right `compute.change.everywhere` all of it runs on this computer.
 - **The plan is a document**, so the app asks for `artifacts.change`: without it
   Nessa refuses the lead's `publish_file`, and no plan can be shown.

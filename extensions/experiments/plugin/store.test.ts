@@ -483,6 +483,22 @@ describe("the plugin's store", () => {
     ])
   })
 
+  it("has Nessa connect an account, and says where to when Nessa can't here", async () => {
+    const { host } = nessa()
+    const asked: unknown[] = []
+    const answers = [{ service: "boat" }, null]
+    const pick = async (what: unknown) => {
+      asked.push(what)
+      if (asked.length > 2) throw new Refusal("invalid_request")
+      return answers[asked.length - 1]
+    }
+    const { store } = opened({ ...host, pick: pick as Nessa["pick"] })
+    expect(await store.connect("boat")).toBe(true)
+    expect(await store.connect("modal")).toBe(false)
+    expect(asked[1]).toEqual({ kind: "account", service: "modal" })
+    await expect(store.connect("modal")).rejects.toThrow("Settings, under Accounts")
+  })
+
   it("opens a place in a tab of its own, and says when there is none to be had", async () => {
     const { host } = nessa()
     const tabs: unknown[] = []

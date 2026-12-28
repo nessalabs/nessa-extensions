@@ -224,6 +224,13 @@ export function gpuModels(rentals: Rentals): readonly string[] {
   ]
 }
 
+/** The GPUs one provider has, cheapest first. */
+export const gpuModelsAt = (rentals: Rentals, by: Cloud): readonly string[] =>
+  gpuModels({
+    ...rentals,
+    shapes: rentals.shapes.filter((each) => each.cloud === by),
+  })
+
 export function gpuShapes(rentals: Rentals, by: Cloud, model: string): readonly Shape[] {
   return rentals.shapes.filter(
     (each) =>

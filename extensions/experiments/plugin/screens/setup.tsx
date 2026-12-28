@@ -13,6 +13,7 @@ import { Asks } from "./asks.tsx"
 import { Folder, Helpers, Stops, Where, type PickModel } from "./choices.tsx"
 import { useDraft } from "./draft.ts"
 import { Back, ChatIcon, Face, Icon, Say, Trouble, useAction } from "./parts.tsx"
+import type { Connect } from "./where.tsx"
 
 /** One choice, by its name. */
 export function Term({
@@ -109,6 +110,7 @@ export function SetupScreen({
     readonly model: PickModel
     readonly folder: (asks: string) => Promise<string | undefined>
     readonly rentals: () => Promise<Rentals>
+    readonly connect: Connect
     readonly plan: () => Promise<void>
     readonly answer: (answers: readonly Answer[]) => Promise<void>
     readonly changePlan: (text: string) => Promise<void>
@@ -207,6 +209,7 @@ export function SetupScreen({
               asked={suggested}
               reading={reading && plan === undefined}
               onRentals={on.rentals}
+              onConnect={on.connect}
               onChange={(next) => change({ place: next ?? null })}
               onClose={kept}
             />

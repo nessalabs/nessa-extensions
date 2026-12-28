@@ -7,8 +7,9 @@ import { leadOf, startsWith, type Settings } from "../settings.ts"
 import type { NewExperiment } from "../store.ts"
 import { Art } from "./art.tsx"
 import { Folder, Helpers, Model, Stops, Where, type PickModel } from "./choices.tsx"
-import { Back, Icon, Trouble, useAction } from "./parts.tsx"
+import { Back, Fields, Icon, Trouble, useAction } from "./parts.tsx"
 import { Pop } from "./pop.tsx"
+import type { Connect } from "./where.tsx"
 
 /** What people run most, each as a goal one can start from. */
 const examples = [
@@ -89,6 +90,7 @@ export function NewScreen({
   onModel,
   onFolder,
   onRentals,
+  onConnect,
   onCreate,
 }: {
   readonly settings: Settings
@@ -100,6 +102,7 @@ export function NewScreen({
   readonly onModel: PickModel
   readonly onFolder: (asks: string) => Promise<string | undefined>
   readonly onRentals: () => Promise<Rentals>
+  readonly onConnect: Connect
   readonly onCreate: (made: NewExperiment) => Promise<void>
 }) {
   const begins = startsWith(settings)
@@ -200,13 +203,7 @@ export function NewScreen({
               icon="guard"
             >
               {(close) => (
-                <form
-                  className="keepform"
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    close()
-                  }}
-                >
+                <Fields className="keepform" onEnter={close}>
                   <p className="sub">A change that makes this worse is not kept.</p>
                   <input
                     autoFocus
@@ -217,7 +214,7 @@ export function NewScreen({
                     value={keep}
                     onChange={(event) => setKeep(event.target.value)}
                   />
-                </form>
+                </Fields>
               )}
             </Pop>
             <span className="gap" />
@@ -247,6 +244,7 @@ export function NewScreen({
             asked={undefined}
             reading={false}
             onRentals={onRentals}
+            onConnect={onConnect}
             onChange={setPlace}
           />
           <Stops icon value={limits} onChange={setLimits} />

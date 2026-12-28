@@ -484,3 +484,35 @@ export function Back({
     </button>
   )
 }
+
+/**
+ * Fields that Enter hands in. Nessa's frame has no `allow-forms`, so a browser
+ * drops a real form's submit without a word, and its button does nothing.
+ */
+export function Fields({
+  className,
+  onEnter,
+  children,
+}: {
+  readonly className: string
+  readonly onEnter: () => void
+  readonly children: ReactNode
+}) {
+  return (
+    <div
+      className={className}
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Enter" ||
+          event.nativeEvent.isComposing ||
+          !(event.target instanceof HTMLInputElement)
+        )
+          return
+        event.preventDefault()
+        onEnter()
+      }}
+    >
+      {children}
+    </div>
+  )
+}
